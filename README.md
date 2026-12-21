@@ -1,128 +1,207 @@
-# nf-checksum
+![Banner for nf-checksum](.github/img/nf-checksum_banner.svg)
+
+---
 
 [![CI](https://github.com/fulcrumgenomics/nf-checksum/actions/workflows/test.yml/badge.svg?branch=main)](https://github.com/fulcrumgenomics/nf-checksum/actions/workflows/test.yml?query=branch%3Amain)
 [![Nextflow](https://img.shields.io/badge/Nextflow%20DSL2-%E2%89%A526.10.0-blue.svg)](https://www.nextflow.io/)
 [![Java Versions](https://img.shields.io/badge/java-17_|_21-blue)](https://github.com/fulcrumgenomics/nf-checksum)
 
-Verify the checksums of reference data once, just before the first task that needs it.
+Verify the checksums of your reference data before any Nextflow task uses it.
 
 ## Summary
 
-Reference data is reused by many tasks and many samples, so a corrupt or swapped file can spoil a whole run.
-This plugin checks each reference file against the checksum you expect, without changes to your workflow:
-
-- **Just in time.** A reference is checked when the first task that needs it is ready to start. A reference that no task needs is never checked.
-- **Once.** Each file is checked one time per run, no matter how many tasks and samples share it.
-- **Out of the way.** The check is a small job on your own executor, not work on the head node. Only the tasks that need the reference wait for it, and the rest of the workflow carries on.
-- **Strict.** A mismatch stops the run before any task reads the file, even when the workflow ignores errors. So does a check that cannot run.
+Every reference is checked **just in time**, **once**, **out of the way**, and **strictly**.
 
 ## Get Started
 
-Add the plugin to your Nextflow config, and give the checksum of each reference parameter:
+Add the plugin to your Nextflow config, and give the checksum of a reference parameter:
 
 ```nextflow
 plugins { id 'nf-checksum' }
 
 checksum {
-    params {
-        genome = 'sha256:7fb8b3667e2c4886ef2a3fa67f7e7d44da1e5b8eb140679ae2ea58dc0a5abd2a'
-        vep    = "${projectDir}/assets/vep/SHA256SUMS"
+    params.genome = 'sha256:88de5c0293a5ab14cb14befc750572ee773f21061e5a34d87727dcfd394f36a2'
+}
+```
+
+Now no task can take `params.genome` as a `path` input until the file is verified.
+
+## A Real World Example
+
+Let's say you have the following Nextflow project:
+
+#### Reference Genome (`refs/genome.fa`)
+
+```text
+>chr1
+ACGTTGCATG
+CCGATTAGGC
+TTAGCCATCG
+GGATCCA
+```
+
+#### Nextflow Config (`nextflow.config`)
+
+```nextflow
+plugins { id 'nf-checksum' }
+
+params {
+    genome          = "${projectDir}/refs/genome.fa"
+    genome_checksum = 'sha256:88de5c0293a5ab14cb14befc750572ee773f21061e5a34d87727dcfd394f36a2'
+}
+
+checksum.params.genome = params.genome_checksum
+```
+
+#### Nextflow Script (`main.nf`)
+
+```nextflow
+process ALIGN {
+    input:
+    val(sample)
+    path(genome)
+
+    script:
+    """
+    echo "Aligning ${sample} to ${genome}"
+    """
+}
+
+workflow {
+    ALIGN(channel.of('tumor', 'normal'), file(params.genome))
+}
+```
+
+Run it, and the genome is verified once before both samples are aligned:
+
+```console
+❯ nextflow run main.nf
+executor >  local (3)
+[c5/640534] ALIGN (1)               [100%] 2 of 2 ✔
+[14/6a6562] NF_CHECKSUM (genome.fa) [100%] 1 of 1 ✔
+Reference checksums: 1 verified
+  ✔ genome.fa  sha256:88de5c0293a5  verified in 89ms
+```
+
+Now damage the genome, and nothing is aligned:
+
+```console
+❯ echo GATTACA >> refs/genome.fa
+❯ nextflow run main.nf
+executor >  local (1)
+[-        ] ALIGN                   -
+[a1/6daf0b] NF_CHECKSUM (genome.fa) [100%] 1 of 1
+ERROR ~ Reference checksum mismatch, so no task that needs this file was started:
+  /home/me/project/refs/genome.fa
+    expected: sha256:88de5c0293a5ab14cb14befc750572ee773f21061e5a34d87727dcfd394f36a2
+    computed: sha256:b774c789b3c9f2b20d866290fac68a8729a110c693dfba3c67ecd0caffb4c21b
+To use a different reference on purpose, change its checksum too: --genome_checksum
+Reference checksums: 1 mismatched
+  ✘ genome.fa  sha256:88de5c0293a5  mismatched, computed b774c789b3c9
+```
+
+## Changing a Reference
+
+A new reference needs a new checksum, so give each reference its own checksum parameter as above.
+
+Then change the two together:
+
+```bash
+nextflow run main.nf \
+    --genome refs/patched.fa \
+    --genome_checksum sha256:b4c08b519ce22c22e2be1157199c30e115b32a525886762524b0abeec5aac338
+```
+
+Anyone who forgets the checksum is told which option to add:
+
+```console
+❯ nextflow run main.nf --genome refs/patched.fa
+ERROR ~ Reference checksum mismatch, so no task that needs this file was started:
+  refs/patched.fa
+    expected: sha256:88de5c0293a5ab14cb14befc750572ee773f21061e5a34d87727dcfd394f36a2
+    computed: sha256:b4c08b519ce22c22e2be1157199c30e115b32a525886762524b0abeec5aac338
+To use a different reference on purpose, change its checksum too: --genome_checksum
+```
+
+To skip the check for one run, use `--genome_checksum false`.
+
+#### Switching Between References
+
+If you often switch between the same references, keep each one with its checksum in a profile:
+
+```nextflow
+profiles {
+    original {
+        params.genome = "${projectDir}/refs/genome.fa"
+        checksum.params.genome = 'sha256:88de5c0293a5ab14cb14befc750572ee773f21061e5a34d87727dcfd394f36a2'
+    }
+    patched {
+        params.genome = "${projectDir}/refs/patched.fa"
+        checksum.params.genome = 'sha256:b4c08b519ce22c22e2be1157199c30e115b32a525886762524b0abeec5aac338'
     }
 }
 ```
 
-Every run ends with a summary:
+Then one option changes both:
 
 ```console
-❯ nextflow run main.nf --genome refs/genome.fa --vep refs/vep
-...
-Reference checksums: 4 verified, 1 not used
-  ✔ genome.fa                             sha256:7fb8b3667e2c  verified in 14.2s
-  ✔ 3 files from params.vep (SHA256SUMS)  sha256               verified in 1m 2s
-  - dbsnp.vcf.gz                          md5:401b30e3b8b5     not used by any task, so not checked
+❯ nextflow run main.nf -profile patched
+executor >  local (3)
+[41/0d68b4] ALIGN (2)                [100%] 2 of 2 ✔
+[32/f167c7] NF_CHECKSUM (patched.fa) [100%] 1 of 1 ✔
+Reference checksums: 1 verified
+  ✔ patched.fa  sha256:b4c08b519ce2  verified in 69ms
 ```
 
-A mismatch stops the run:
+## More Examples
+
+#### Directories
+
+Check a whole directory with a checksum file, such as the one that came with your download:
 
 ```console
-❯ nextflow run main.nf --genome refs/genome.fa
-...
-ERROR ~ Reference checksum mismatch, so no task that needs this file was started:
-  /data/refs/genome.fa
-    expected: sha256:7fb8b3667e2c4886ef2a3fa67f7e7d44da1e5b8eb140679ae2ea58dc0a5abd2a
-    computed: sha256:3685b7d1c5ca6ae3ed1a3dbb4b2ea7c4c4d4c7ff0b0a7d1e5a9f1b7fd1d3c1aa
+❯ cat assets/vep.SHA256SUMS
+4e587d7d95f402afbae0797c16d617910d56844822bf53cd0db6eb80bb0c68c4  homo_sapiens.gz
+03ca51b3d735c5d24fe37964acacedaf4c3642244133bd1c756c94e63a55c692  info.txt
+fa986a4168b440004d4d8ae5b8572001bb0b79e333b1a7754954eddb894c71cd  synonyms.tsv
 ```
 
-## Examples
-
-### Checksums
-
-Write a checksum as `<algorithm>:<digest>`.
-The algorithm is one of `md5`, `sha1`, `sha224`, `sha256`, `sha384`, `sha512` or `b2` (BLAKE2b), and you can leave it out when the length of the digest makes it clear.
-
-Wherever a checksum goes, you can put the path of a checksum file such as `SHA256SUMS`, `MD5SUMS` or `genome.fa.md5` instead.
-For a directory, each entry is the path of a file inside it.
-For a single file, the entry with the same file name is used.
-Both the GNU format and the BSD `--tag` format work, and lines that start with `#` are comments.
-
-### By Path or by Checksum File
-
-References that are not parameters can be given by path:
+Use its path in place of a checksum, and one job checks all the files:
 
 ```nextflow
-checksum {
-    files = ['s3://my-bucket/dbsnp.vcf.gz': 'md5:401b30e3b8b5d629635a5c613cdb7919']
-}
+params.vep = "${projectDir}/refs/vep"
+checksum.params.vep = "${projectDir}/assets/vep.SHA256SUMS"
 ```
 
-When a checksum file sits beside the data it describes, the checksum file is enough:
+#### References Without a Parameter
+
+Give the checksum by path:
 
 ```nextflow
-checksum {
-    manifests = ['s3://my-bucket/GRCh38/SHA256SUMS']
-}
+checksum.files = ['s3://my-bucket/dbsnp.vcf.gz': 'md5:dea4a7a065c487b93fa96107e8947903']
 ```
 
-### In the Parameter Schema
+Or give a checksum file that is stored next to the files it lists:
 
-Checksums can live next to the parameters they belong to.
-Add a `checksum` property to `nextflow_schema.json`, which [nf-schema](https://nextflow-io.github.io/nf-schema/) ignores:
+```nextflow
+checksum.manifests = ['s3://my-bucket/GRCh38/SHA256SUMS']
+```
+
+#### Parameter Schema
+
+If you use [nf-schema](https://nextflow-io.github.io/nf-schema/), checksums can go in `nextflow_schema.json` instead:
 
 ```json
 "genome": {
     "type": "string",
     "format": "file-path",
-    "checksum": "sha256:7fb8b3667e2c4886ef2a3fa67f7e7d44da1e5b8eb140679ae2ea58dc0a5abd2a"
+    "checksum": "sha256:88de5c0293a5ab14cb14befc750572ee773f21061e5a34d87727dcfd394f36a2"
 }
 ```
 
-The path of a checksum file is relative to the project directory here.
-A checksum in the config replaces the one in the schema, and `checksum.params.genome = false` turns it off.
+#### Containers and CPUs
 
-### Overriding a Reference
-
-A checksum belongs to the parameter, whether it is set in the config or the schema, so a run with a different `--genome` fails unless the checksum changes too.
-Change both in a config file of your own, and pass it with `-c`:
-
-```nextflow
-params.genome = '/data/refs/other.fa'
-checksum.params.genome = 'sha256:2f3eff5c6e462a4bcebbdf5f8a8833217acbbbb568707a62520c66482b11aad7'
-```
-
-To skip the check instead, set `checksum.params.genome = false`.
-
-If users should be able to do this with command line options alone, a pipeline can give the checksum its own parameter:
-
-```nextflow
-params.genome_checksum = 'sha256:7fb8b3667e2c4886ef2a3fa67f7e7d44da1e5b8eb140679ae2ea58dc0a5abd2a'
-checksum.params.genome = params.genome_checksum
-```
-
-Then a run needs `--genome_checksum` with the new checksum, or `--genome_checksum false` to skip the check.
-
-### Resources for the Check
-
-Each check is a task of the process `NF_CHECKSUM`, so configure it like any other:
+Each check is a task called `NF_CHECKSUM`, so configure it like any other process:
 
 ```nextflow
 process {
@@ -133,29 +212,23 @@ process {
 }
 ```
 
-The task needs `bash` and the GNU coreutils program for the algorithm, such as `sha256sum`.
-The files of one checksum file are checked by one task, in parallel when it has more than one CPU.
+## Configuration
 
-### All Settings
+This plugin supports the following Nextflow configuration:
 
-| Setting              | Default                | Description |
-| ---                  | ---                    | --- |
-| `checksum.enabled`   | `true`                 | Whether to verify references |
-| `checksum.params`    |                        | Checksums by parameter name |
-| `checksum.files`     |                        | Checksums by path |
-| `checksum.manifests` |                        | Checksum files that sit beside the data they describe |
-| `checksum.schema`    | `nextflow_schema.json` | The parameter schema to read, or `false` for none |
-| `checksum.report`    |                        | Where to write a tab-separated report with the full expected and computed digest of every file |
-| `checksum.stream`    | `true`                 | On AWS Batch without Fusion, stream S3 objects through the checksum program instead of copying them to disk |
+```nextflow
+checksum {
+    enabled   = true                   // Set to false to skip every check
+    params    = [:]                    // Checksums by parameter name
+    files     = [:]                    // Checksums by path
+    manifests = []                     // Checksum files stored next to the files they list
+    schema    = 'nextflow_schema.json' // Parameter schema to read, or false for none
+    report    = null                   // Path of a TSV report with every full checksum
+    stream    = true                   // Stream files from S3 on AWS Batch, not via disk
+}
+```
 
-## Good to Know
-
-- Only `path` inputs are seen. A reference that a task receives as a string, or that a channel operator reads, is not checked.
-- Files in a directory that the checksum file does not list are not checked.
-- The check reads the reference itself. When an executor copies inputs to each task, those copies are not checked.
-- Tasks from the cache of a resumed run do not run again, so they do not start a check.
-- Tasks that waited for a check may be submitted one by one rather than as a [job array](https://www.nextflow.io/docs/latest/reference/process.html#array).
-- Stub runs check nothing.
+Checksums can be `md5`, `sha1`, `sha224`, `sha256`, `sha384`, `sha512`, or `b2` (BLAKE2b).
 
 ## Development and Testing
 
@@ -178,7 +251,7 @@ Copyright © 2026 Fulcrum Genomics LLC.
 </a>
 </p>
 
-[Visit us at Fulcrum Genomics](https://www.fulcrumgenomics.com) to learn more about how we can power your Bioinformatics with nf-checksum and beyond.
+[Visit us at Fulcrum Genomics](https://www.fulcrumgenomics.com) to learn how we can power your Bioinformatics.
 
 <a href="mailto:contact@fulcrumgenomics.com?subject=[GitHub inquiry]"><img src="https://img.shields.io/badge/Email_us-%2338b44a.svg?&style=for-the-badge&logo=gmail&logoColor=white"/></a>
 <a href="https://www.fulcrumgenomics.com"><img src="https://img.shields.io/badge/Visit_Us-%2326a8e0.svg?&style=for-the-badge&logo=wordpress&logoColor=white"/></a>
