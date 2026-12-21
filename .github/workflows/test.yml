@@ -1,0 +1,44 @@
+name: CI
+
+on: [push]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Build and Test the Plugin
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        JAVA_VERSION: [17, 21]
+        NXF_VER: ['26.10.0', '26.10.3']
+
+    env:
+      NXF_VER: ${{ matrix.NXF_VER }}
+
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0  # v7.0.0
+        with:
+          persist-credentials: false
+
+      - name: Setup Java ${{ matrix.JAVA_VERSION }}
+        uses: actions/setup-java@1bcf9fb12cf4aa7d266a90ae39939e61372fe520  # v5.4.0
+        with:
+          java-version: ${{ matrix.JAVA_VERSION }}
+          architecture: x64
+          distribution: adopt
+
+      - name: Setup Nextflow ${{ matrix.NXF_VER }}
+        uses: nf-core/setup-nextflow@c66f1bfa2dc817ae23f4b34eaa26fa5f1453ca71  # v3.1.0
+        with:
+          version: ${{ matrix.NXF_VER }}
+
+      - name: Download Nextflow for the offline tests
+        run: nextflow info
+
+      - name: Test
+        run: make test
+        env:
+          GRADLE_OPTS: '-Dorg.gradle.daemon=false'
