@@ -1,0 +1,40 @@
+plugins {
+    id 'io.nextflow.nextflow-plugin' version '1.0.0-beta.14'
+}
+
+version = '0.1.0'
+
+java {
+    toolchain {
+        languageVersion = JavaLanguageVersion.of(17)
+    }
+}
+
+dependencies {
+    testRuntimeOnly("org.junit.platform:junit-platform-launcher")
+}
+
+nextflowPlugin {
+    nextflowVersion = '26.10.0'
+    provider = 'Fulcrum Genomics LLC'
+    className = 'com.fulcrumgenomics.nextflow.plugin.ChecksumPlugin'
+    extensionPoints = [
+        'com.fulcrumgenomics.nextflow.plugin.ChecksumConfig',
+        'com.fulcrumgenomics.nextflow.plugin.ChecksumLaunchGate',
+        'com.fulcrumgenomics.nextflow.plugin.ChecksumObserverFactory'
+    ]
+}
+
+def pluginsDir = layout.buildDirectory.dir('test-plugins')
+
+tasks.register('stagePlugin', Sync) {
+    from zipTree(tasks.named('packagePlugin').flatMap { it.archiveFile })
+    into pluginsDir.map { it.dir("nf-checksum-${version}") }
+}
+
+test {
+    useJUnitPlatform()
+    dependsOn 'stagePlugin'
+    systemProperty 'checksum.pluginsDir', pluginsDir.get().asFile.path
+    systemProperty 'checksum.version', version
+}
