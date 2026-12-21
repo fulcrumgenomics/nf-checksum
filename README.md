@@ -75,22 +75,20 @@ workflow {
 Run it, and the genome is verified once before both samples are aligned:
 
 ```console
-❯ nextflow run main.nf
-executor >  local (3)
-[c5/640534] ALIGN (1)               [100%] 2 of 2 ✔
-[14/6a6562] NF_CHECKSUM (genome.fa) [100%] 1 of 1 ✔
+❯ nextflow run main.nf -ansi-log false
+[f8/baefa9] Submitted process > NF_CHECKSUM (genome.fa)
+[77/e369e4] Submitted process > ALIGN (2)
+[a0/159d02] Submitted process > ALIGN (1)
 Reference checksums: 1 verified
-  ✔ genome.fa  sha256:88de5c0293a5  verified in 89ms
+  ✔ genome.fa  sha256:88de5c0293a5  verified in 90ms
 ```
 
 Now damage the genome, and nothing is aligned:
 
 ```console
 ❯ echo GATTACA >> refs/genome.fa
-❯ nextflow run main.nf
-executor >  local (1)
-[-        ] ALIGN                   -
-[a1/6daf0b] NF_CHECKSUM (genome.fa) [100%] 1 of 1
+❯ nextflow run main.nf -ansi-log false
+[b9/99e859] Submitted process > NF_CHECKSUM (genome.fa)
 ERROR ~ Reference checksum mismatch, so no task that needs this file was started:
   /home/me/project/refs/genome.fa
     expected: sha256:88de5c0293a5ab14cb14befc750572ee773f21061e5a34d87727dcfd394f36a2
@@ -145,12 +143,12 @@ profiles {
 Then one option changes both:
 
 ```console
-❯ nextflow run main.nf -profile patched
-executor >  local (3)
-[41/0d68b4] ALIGN (2)                [100%] 2 of 2 ✔
-[32/f167c7] NF_CHECKSUM (patched.fa) [100%] 1 of 1 ✔
+❯ nextflow run main.nf -profile patched -ansi-log false
+[97/129484] Submitted process > NF_CHECKSUM (patched.fa)
+[41/0e8f43] Submitted process > ALIGN (2)
+[d9/06d445] Submitted process > ALIGN (1)
 Reference checksums: 1 verified
-  ✔ patched.fa  sha256:b4c08b519ce2  verified in 69ms
+  ✔ patched.fa  sha256:b4c08b519ce2  verified in 114ms
 ```
 
 ## More Examples
