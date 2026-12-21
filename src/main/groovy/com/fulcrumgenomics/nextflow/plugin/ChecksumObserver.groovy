@@ -118,7 +118,7 @@ class ChecksumObserver implements TraceObserverV2 {
         if (verifier == null) {
             return
         }
-        final report = new ChecksumReport(references.all)
+        final report = new ChecksumReport(references.all, session.runName)
         log.info report.toSummary(session.ansiLog && !System.getenv('NO_COLOR'))
         if (config.report) {
             report.write(config.report)

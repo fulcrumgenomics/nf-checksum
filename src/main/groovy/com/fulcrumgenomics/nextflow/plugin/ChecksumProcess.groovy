@@ -28,6 +28,7 @@ class ChecksumProcess {
     private final ProcessDef definition
     private DataflowWriteChannel requests
     private Executor executor
+    private int maxForks
 
     ChecksumProcess(Session session, boolean stream) {
         this.session = session
@@ -53,18 +54,29 @@ class ChecksumProcess {
         processor.config.put('when', true)
         processor.closeProcess()
         executor = processor.executor
+        maxForks = processor.maxForks ?: Integer.MAX_VALUE
+    }
+
+    /** How many jobs may run at once, which is known when the process has joined the run. */
+    synchronized int getMaxJobs() {
+        start()
+        maxForks
     }
 
     /** Request one check, where a run that is already ending no longer stops the processes that join it. */
     synchronized void submit(int id, String label, List<Reference> references) {
-        if (requests == null) {
-            requests = CH.create()
-            definition.run([requests] as Object[])
-        }
-        final download = stream && references.every { it.uri.startsWith('s3://') } ? downloadCommand(session.config, executor.name, executor.isFusionEnabled()) : ''
+        start()
+        final download = stream && references.every { it.onS3 } ? downloadCommand(session.config, executor.name, executor.isFusionEnabled()) : ''
         requests.bind([id, label, references.first().expected.tool, download, references.collect { quote(it.uri) }, download ? [] : references*.path])
         if (session.cancelled || session.aborted) {
             close()
+        }
+    }
+
+    private void start() {
+        if (requests == null) {
+            requests = CH.create()
+            definition.run([requests] as Object[])
         }
     }
 
@@ -72,7 +84,7 @@ class ChecksumProcess {
         requests?.bind(PoisonPill.instance)
     }
 
-    /** The digest of each reference by its place in the job, and how long the job took to compute them as `seconds`. */
+    /** The digest of each reference by its place in the job, with the `seconds` that they took and when they were `finished`. */
     static Map<String, String> results(TaskRun task) {
         task.workDir.resolve('digests.tsv').text.readLines().collectEntries { line -> line.tokenize('\t').with { [it[0], it[1]] } }
     }

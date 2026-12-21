@@ -94,7 +94,13 @@ class PipelineTest extends Specification {
         final trace = dir.resolve('trace.txt')
         final tasks = Files.exists(trace) ? trace.readLines().drop(1)*.split('\t')*.toList() : []
         Files.deleteIfExists(trace)
-        new Result(process.waitFor(), hung.get(), output, tasks)
+        // Nextflow can list a very short task twice, first as completed and then as submitted.
+        final finished = tasks.findAll { it[1] != 'SUBMITTED' }*.first().toSet()
+        new Result(process.waitFor(), hung.get(), output, tasks.findAll { it[1] != 'SUBMITTED' || !(it.first() in finished) })
+    }
+
+    private String log() {
+        dir.resolve('.nextflow.log').text
     }
 
     private List<Map<String, String>> report() {
@@ -139,6 +145,10 @@ class PipelineTest extends Specification {
             !result.output.contains('no process matching')
             report()*.status == ['verified', 'not_used']
             report().first().computed == digest(genome)
+            java.time.Duration.between(java.time.Instant.parse(report().first().finished), java.time.Instant.now()).toMinutes() < 5
+            Files.exists(Path.of(report().first().work_dir, 'digests.tsv'))
+            report()*.run_name.unique() == [log().find(/\[(\w+)\] - revision/) { it[1] }]
+            [report().last().finished, report().last().work_dir] == ['', '']
     }
 
     def 'a mismatch fails the run before any task uses the reference'() {
@@ -176,6 +186,7 @@ class PipelineTest extends Specification {
             result.count('NF_CHECKSUM') == 2
             result.count('ALIGN') == 0
             report()*.status == ['failed']
+            Files.exists(Path.of(report().first().work_dir, '.command.sh'))
     }
 
     def 'a file that a checksum file lists but the directory lacks fails the run'() {
@@ -274,6 +285,26 @@ class PipelineTest extends Specification {
             corrupted || statuses
             []        || ['verified', 'verified', 'verified']
             [1]       || ['verified', 'mismatched', 'verified']
+    }
+
+    def 'many references are checked by a few jobs, and only so many at once'() {
+        given:
+            final genomes = (1..30).collect { write("refs/genome${it}.fa", "ACGT${it}") }
+            final script = write('many.nf', 'process USE {\n input: path genome\n script: "true"\n}\nworkflow { USE(channel.fromPath(params.genomes)) }\n')
+        when:
+            final result = run("checksum.files = [${genomes.collect { "'${it}': '${digest(it)}'" }.join(', ')}]\n${extra}", ['--genomes', "${dir}/refs/*.fa"], [:], script)
+            final checks = result.tasks.findAll { it.first().startsWith('NF_CHECKSUM') }
+            final events = checks.collectMany { [[it[3] as long, 1], [it[4] as long, -1]] }.sort { left, right -> left[0] <=> right[0] ?: left[1] <=> right[1] }
+        then:
+            result.exit == 0
+            result.output.contains('Reference checksums: 30 verified')
+            result.count('USE') == 30
+            checks.size() <= 2 * atOnce
+            events.inject([0, 0]) { sum, event -> [sum[0] + event[1], Math.max(sum[1], sum[0] + event[1])] }[1] <= atOnce
+        where:
+            extra                                                  || atOnce
+            ''                                                     || 4
+            "process { withName: 'NF_CHECKSUM' { maxForks = 1 } }" || 1
     }
 
     def 'manifests, a schema and a symbolic link all find the reference'() {

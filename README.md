@@ -197,6 +197,16 @@ If you use [nf-schema](https://nextflow-io.github.io/nf-schema/), checksums can 
 }
 ```
 
+#### Proof of Each Check
+
+Write a table with the expected and computed checksum of every reference beside your results:
+
+```nextflow
+checksum.report = "${params.outdir}/checksums.tsv"
+```
+
+It also has the time, job folder and run name of each check, and it is written even if the run fails.
+
 #### Containers and CPUs
 
 Each check is a task called `NF_CHECKSUM`, so configure it like any other process:
@@ -205,7 +215,8 @@ Each check is a task called `NF_CHECKSUM`, so configure it like any other proces
 process {
     withName: 'NF_CHECKSUM' {
         container = 'ubuntu:24.04'
-        cpus = 4
+        cpus = 4     // Files to check at once in each job
+        maxForks = 2 // Jobs to run at once, which is 4 by default
     }
 }
 ```

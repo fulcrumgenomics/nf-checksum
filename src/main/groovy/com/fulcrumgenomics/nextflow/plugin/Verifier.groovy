@@ -30,7 +30,10 @@ class Verifier {
     private final References references
     private final List<List<Reference>> batches = Collections.synchronizedList(new ArrayList<List<Reference>>())
     private final List<HeldTask> held = []
+    private final List<List<Reference>> needed = []
+    private final Deque<List<Reference>> nextJobs = new ArrayDeque<>()
     private final Set<TaskId> admitted = ConcurrentHashMap.newKeySet()
+    private int running
     private volatile boolean stopped
 
     Verifier(Session session, ChecksumProcess process, References references) {
@@ -45,12 +48,12 @@ class Verifier {
             admitted.add(task.id)
             submit.run()
         }
-        final needed = ChecksumProcess.owns(task.processor) ? [] as Set<Reference> : references.usedBy(task.inputFiles)
+        final used = ChecksumProcess.owns(task.processor) ? [] as Set<Reference> : references.usedBy(task.inputFiles)
         synchronized (this) {
             if (stopped) {
                 return
             }
-            final unverified = needed.findAll { !it.verified }
+            final unverified = used.findAll { !it.verified }
             if (unverified) {
                 log.debug "Holding task '${task.lazyName()}' until ${unverified.size()} reference(s) are verified"
                 held << new HeldTask(unverified, launch)
@@ -87,16 +90,21 @@ class Verifier {
         if (task.aborted || task.errorAction == ErrorStrategy.RETRY) {
             return
         }
-        final batch = batches[task.context.get('id') as int]
+        final id = task.context.get('id') as int
+        final batch = batches[id]
         if (task.failed) {
             stopped = true
-            batch.each { it.status = Status.FAILED }
+            final failed = new Reference.Job(id, batch.size(), task.workDir)
+            batch.each {
+                it.job = failed
+                it.status = Status.FAILED
+            }
             return
         }
         final results = ChecksumProcess.results(task)
-        final elapsed = Duration.of((long) (results.seconds.replace(',', '.').toBigDecimal() * 1000))
+        final job = new Reference.Job(id, batch.size(), task.workDir, Duration.of((long) (results.seconds.replace(',', '.').toBigDecimal() * 1000)), results.finished)
         batch.eachWithIndex { Reference reference, int index ->
-            reference.elapsed = elapsed
+            reference.job = job
             reference.computed = results[index.toString()]
             reference.status = reference.computed == reference.expected.hex ? Status.VERIFIED : Status.MISMATCHED
         }
@@ -106,15 +114,45 @@ class Verifier {
             throw new ChecksumException(describe(mismatched))
         }
         log.debug "Verified ${Reference.describe(batch)}"
+        synchronized (this) {
+            running--
+            submitJobs()
+        }
         release()
     }
 
-    /** Submit one job per setting and algorithm, so the files of one checksum file are checked together. */
+    /** The files that one task needs from one checksum file are always checked by the same job. */
     private void check(Collection<Reference> unchecked) {
-        unchecked.groupBy { [it.setting, it.expected.algorithm] }.values().each { batch ->
-            batch.each { it.status = Status.CHECKING }
+        if (unchecked) {
+            unchecked.each { it.status = Status.CHECKING }
+            needed.addAll(unchecked.groupBy { [it.setting, it.expected.algorithm, it.onS3] }.values())
+            submitJobs()
+        }
+    }
+
+    /** Spread the files that became needed while every job was busy over the next jobs, since each job may have to queue. */
+    private void submitJobs() {
+        while (!stopped && running < process.maxJobs) {
+            if (!nextJobs) {
+                nextJobs.addAll(split(needed, process.maxJobs))
+                needed.clear()
+            }
+            if (!nextJobs) {
+                return
+            }
+            final batch = nextJobs.poll()
+            running++
             batches << batch
             process.submit(batches.size() - 1, Reference.describe(batch), batch)
+        }
+    }
+
+    /** At most this many jobs for each algorithm, where files on S3 are kept apart because only they can be streamed. */
+    private static List<List<Reference>> split(List<List<Reference>> groups, int jobs) {
+        groups.groupBy { [it.first().expected.algorithm, it.first().onS3] }.values().collectMany { alike ->
+            final split = (0..<Math.min(jobs, alike.size())).collect { [] as List<Reference> }
+            alike.eachWithIndex { group, index -> split[index % split.size()].addAll(group) }
+            split
         }
     }
 

@@ -55,7 +55,7 @@ class VerifierTest extends Specification {
         final task = Spy(TaskRun)
         task.context = Mock(TaskContext) { get('id') >> id }
         task.workDir = Files.createDirectories(dir.resolve("check${id}"))
-        task.workDir.resolve('digests.tsv').text = "0\t${computed}\nseconds\t${seconds}\n"
+        task.workDir.resolve('digests.tsv').text = "0\t${computed}\nseconds\t${seconds}\nfinished\t2026-12-21T18:30:00Z\n"
         handler(task)
     }
 
@@ -66,7 +66,7 @@ class VerifierTest extends Specification {
             final references = new References()
             references.add(good, new Digest('md5', 'a' * 32), 'params.good')
             references.add(bad, new Digest('md5', 'a' * 32), 'params.bad')
-            final verifier = new Verifier(Mock(Session), Mock(ChecksumProcess), references)
+            final verifier = new Verifier(Mock(Session), Mock(ChecksumProcess) { getMaxJobs() >> 4 }, references)
             final late = Mock(TaskHandler)
             final local = Mock(LocalTaskHandler)
             final launches = []
@@ -94,17 +94,76 @@ class VerifierTest extends Specification {
             0 * local.kill()
     }
 
+    private List<List<Reference>> checkAll(References references, List<List<Path>> inputs, int maxJobs) {
+        final jobs = []
+        final process = Mock(ChecksumProcess) {
+            getMaxJobs() >> maxJobs
+            submit(_, _, _) >> { int id, String label, List<Reference> batch -> jobs << batch }
+        }
+        final verifier = new Verifier(Mock(Session), process, references)
+        final launched = []
+        inputs.eachWithIndex { paths, index -> verifier.admit(task(index, *paths)) { launched << index } }
+        for (int done = 0; done < jobs.size(); done++) {
+            assert jobs.size() - done <= maxJobs
+            final finished = check(done, 'a' * 32)
+            finished.task.workDir.resolve('digests.tsv').text = jobs[done].withIndex().collect { it, index -> "${index}\t${it.expected.hex}\n" }.join('') + 'seconds\t1\nfinished\t2026-12-21T18:30:00Z\n'
+            verifier.completed(finished)
+        }
+        assert launched.sort() == inputs.indices.toList()
+        jobs
+    }
+
+    def 'files that many tasks need one by one are checked by a few jobs'() {
+        given:
+            final paths = (1..count).collect { Files.write(dir.resolve("ref${it}.fa"), 'ACGT'.bytes) }
+            final references = new References()
+            paths.each { references.add(it, new Digest('md5', 'a' * 32), source) }
+        when:
+            final jobs = checkAll(references, paths.collect { [it] }, maxJobs)
+        then:
+            jobs*.size() == sizes
+            jobs.flatten().toSet() == references.all.toSet()
+        where:
+            count | maxJobs | source          || sizes
+            3     | 4       | 'files'         || [1, 1, 1]
+            100   | 4       | 'files'         || [1, 1, 1, 1, 24, 24, 24, 24]
+            100   | 4       | '/refs/MD5SUMS' || [1, 1, 1, 1, 24, 24, 24, 24]
+            10    | 1       | 'files'         || [1, 9]
+    }
+
+    def 'one task that needs many files starts one job for each checksum file but few for single files'() {
+        given:
+            final paths = (1..40).collect { Files.write(dir.resolve("ref${it}.fa"), 'ACGT'.bytes) }
+            final references = new References()
+            paths.each { references.add(it, new Digest('md5', 'a' * 32), source) }
+        expect:
+            checkAll(references, [paths], 4)*.size() == sizes
+        where:
+            source          || sizes
+            'files'         || [10, 10, 10, 10]
+            '/refs/MD5SUMS' || [40]
+    }
+
+    def 'one job never mixes algorithms'() {
+        given:
+            final paths = (1..20).collect { Files.write(dir.resolve("ref${it}.fa"), 'ACGT'.bytes) }
+            final references = new References()
+            paths.eachWithIndex { path, index -> references.add(path, index % 2 ? new Digest('md5', 'a' * 32) : new Digest('sha1', 'a' * 40), 'files') }
+        expect:
+            checkAll(references, [paths], 4).every { it*.expected*.algorithm.unique().size() == 1 }
+    }
+
     def 'the time of a check is what the job measured'() {
         given:
             final genome = Files.write(dir.resolve('genome.fa'), 'ACGT'.bytes)
             final references = new References()
             references.add(genome, new Digest('md5', 'a' * 32), 'params.genome')
-            final verifier = new Verifier(Mock(Session), Mock(ChecksumProcess), references)
+            final verifier = new Verifier(Mock(Session), Mock(ChecksumProcess) { getMaxJobs() >> 4 }, references)
             verifier.admit(task(1, genome)) { }
         when:
             verifier.completed(check(0, 'a' * 32, seconds))
         then:
-            references.all.first().elapsed.millis == millis
+            references.all.first().job.elapsed.millis == millis
         where:
             seconds   || millis
             '0.120'   || 120

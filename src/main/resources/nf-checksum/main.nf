@@ -4,6 +4,7 @@ process NF_CHECKSUM {
     cache false
     errorStrategy 'retry'
     maxRetries 1
+    maxForks 4
 
     input:
     tuple val(id), val(label), val(tool), val(download), val(sources), path(files, stageAs: 'reference?')
@@ -44,6 +45,10 @@ process NF_CHECKSUM {
     TIMEFORMAT=%R
     { time compute_all 2>&3; } 3>&2 2> seconds
 
-    { cat worker.*; printf 'seconds\\t%s\\n' "\$(cat seconds)"; } > digests.tsv
+    {
+        cat worker.*
+        printf 'seconds\\t%s\\n' "\$(cat seconds)"
+        printf 'finished\\t%s\\n' "\$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+    } > digests.tsv
     """
 }

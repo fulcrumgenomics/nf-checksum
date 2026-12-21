@@ -27,10 +27,11 @@ class ChecksumReport {
     ]
 
     final Collection<Reference> references
+    final String runName
 
     String toTsv() {
-        final header = ['source', 'path', 'algorithm', 'expected', 'computed', 'status'].join('\t')
-        final rows = references.collect { [it.source, it.uri, it.expected?.algorithm ?: '', it.expected?.hex ?: '', it.computed ?: '', it.status.name().toLowerCase()].join('\t') }
+        final header = ['source', 'path', 'algorithm', 'expected', 'computed', 'status', 'finished', 'work_dir', 'run_name'].join('\t')
+        final rows = references.collect { [it.source, it.uri, it.expected?.algorithm ?: '', it.expected?.hex ?: '', it.computed ?: '', COUNTED[it.status].replace(' ', '_'), it.job?.finished ?: '', it.job?.workDir?.toUriString() ?: '', runName].join('\t') }
         ([header] + rows).join('\n') + '\n'
     }
 
@@ -72,10 +73,19 @@ class ChecksumReport {
         group.size() == 1 ? "${algorithms}:${group.first().expected.hex.take(SHORT_DIGEST)}" : algorithms
     }
 
+    private static String verified(List<Reference> group) {
+        final jobs = group*.job*.id.unique().size()
+        final others = group.first().job.files - group.size()
+        if (jobs > 1) {
+            return "verified by ${jobs} jobs"
+        }
+        "verified in ${group.first().job.elapsed}${others ? " with ${others} other file${others == 1 ? '' : 's'}" : ''}"
+    }
+
     private static String result(List<Reference> group) {
         switch (group.first().status) {
             case Status.VERIFIED:
-                return "verified in ${group*.elapsed.max()}"
+                return verified(group)
             case Status.MISMATCHED:
                 return "mismatched, computed ${group.first().computed?.take(SHORT_DIGEST) ?: 'nothing'}"
             case Status.FAILED:
