@@ -17,6 +17,7 @@ class References {
 
     private final Map<String, Reference> byUri = new LinkedHashMap<>()
     private final Map<String, Set<Reference>> byLocation = new HashMap<>()
+    private final Map<String, String> settings = new HashMap<>()
 
     /** Collect the references from the config and the schema, where the config wins for a parameter that is in both. */
     static References load(ChecksumConfig config, Map params, Path projectDir) {
@@ -25,6 +26,7 @@ class References {
         specs.each { name, spec ->
             final value = paramValue(params, name)
             if (isSet(spec) && value) {
+                references.settings["params.${name}".toString()] = optionOrSetting(name, spec.toString(), params)
                 references.add(toPath(value, name), spec.toString(), "params.${name}")
             }
         }
@@ -60,6 +62,11 @@ class References {
         used
     }
 
+    /** What a user changes to expect another checksum for the parameter that gives this reference, if there is one. */
+    String settingFor(Reference reference) {
+        settings[reference.source.tokenize(' ').first()]
+    }
+
     void add(Path path, String spec, String source) {
         if (Digest.isDigest(spec)) {
             add(path, located(source) { Digest.parse(spec) }, source)
@@ -88,6 +95,12 @@ class References {
         locations.collectMany { location -> lineage(location) }.each { location ->
             byLocation.computeIfAbsent(location, { new LinkedHashSet<Reference>() }).add(reference)
         }
+    }
+
+    /** The command line option that holds the checksum when there is exactly one, or else the config setting. */
+    private static String optionOrSetting(String name, String spec, Map params) {
+        final options = params.findAll { key, value -> key != name && value?.toString() == spec }.keySet()*.toString().unique { it.replace('-', '').toLowerCase() }
+        options.size() == 1 ? "--${options.first()}" : "checksum.params.${name}"
     }
 
     /** The path as given and, for a local file that exists, the path with its symbolic links resolved. */

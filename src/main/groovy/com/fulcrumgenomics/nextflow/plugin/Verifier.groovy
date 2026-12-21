@@ -101,10 +101,12 @@ class Verifier {
         }
     }
 
-    private static String describe(List<Reference> mismatched) {
+    private String describe(List<Reference> mismatched) {
         final details = mismatched.collect { reference ->
             "  ${reference.uri}\n    expected: ${reference.expected}\n    computed: ${reference.computed ? "${reference.expected.algorithm}:${reference.computed}" : 'nothing'}"
         }
-        "Reference checksum mismatch, so no task that needs ${mismatched.size() == 1 ? 'this file' : 'these files'} was started:\n${details.join('\n')}"
+        final settings = mismatched.findResults { references.settingFor(it) }.unique()
+        final hint = settings ? "\nTo use a different reference on purpose, change its checksum too: ${settings.join(', ')}" : ''
+        "Reference checksum mismatch, so no task that needs ${mismatched.size() == 1 ? 'this file' : 'these files'} was started:\n${details.join('\n')}${hint}"
     }
 }

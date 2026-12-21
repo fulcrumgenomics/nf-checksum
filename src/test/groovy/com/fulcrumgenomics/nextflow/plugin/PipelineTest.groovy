@@ -282,6 +282,7 @@ class PipelineTest extends Specification {
         then:
             (result.exit == 0) == succeeds
             result.count('NF_CHECKSUM') == checks
+            result.output.contains('change its checksum too: --genome_checksum') != succeeds
             result.count('ALIGN') == (succeeds ? 2 : 0)
         where:
             checksum            || succeeds | checks

@@ -154,4 +154,26 @@ class ReferencesTest extends Specification {
             '/missing/SHA256SUMS' || 'Could not read the checksum file /missing/SHA256SUMS'
             'sha256:abc'          || 'Not a valid sha256 checksum'
     }
+
+    def 'a user is told which setting changes the checksum of a parameter'() {
+        given:
+            final genome = Files.write(dir.resolve('hinted.fa'), 'ACGT'.bytes)
+        expect:
+            final references = load([params: [genome: 'a' * 64]], [genome: genome.toString()] + others)
+            references.settingFor(references.all.first()) == setting
+        where:
+            others                                                    || setting
+            [:]                                                       || 'checksum.params.genome'
+            [genome_checksum: 'a' * 64]                               || '--genome_checksum'
+            [genomeChecksum: 'a' * 64, 'genome-checksum': 'a' * 64]   || '--genomeChecksum'
+            [genome_checksum: 'a' * 64, copy: 'a' * 64]               || 'checksum.params.genome'
+    }
+
+    def 'a reference without a parameter has no setting to suggest'() {
+        given:
+            final genome = Files.write(dir.resolve('unhinted.fa'), 'ACGT'.bytes)
+            final references = load([files: [(genome.toString()): 'a' * 64]])
+        expect:
+            references.settingFor(references.all.first()) == null
+    }
 }
