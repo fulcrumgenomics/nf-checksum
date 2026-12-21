@@ -5,6 +5,7 @@ import groovy.transform.CompileStatic
 import groovy.transform.TupleConstructor
 import groovy.util.logging.Slf4j
 import nextflow.Session
+import nextflow.executor.local.LocalTaskHandler
 import nextflow.processor.ErrorStrategy
 import nextflow.processor.TaskHandler
 import nextflow.processor.TaskId
@@ -135,9 +136,9 @@ class Verifier {
         }
     }
 
-    /** Nextflow does not kill a job that was being submitted while the run was stopped. */
+    /** Nextflow misses a job that was being submitted while the run was stopped, but not a local task, which starts later. */
     private void kill(TaskHandler handler) {
-        if (session.disableJobsCancellation) {
+        if (session.disableJobsCancellation || handler instanceof LocalTaskHandler) {
             return
         }
         handler.task.aborted = true

@@ -1,6 +1,7 @@
 package com.fulcrumgenomics.nextflow.plugin
 
 import nextflow.Session
+import nextflow.executor.local.LocalTaskHandler
 import nextflow.file.FileHolder
 import nextflow.processor.TaskContext
 import nextflow.processor.TaskHandler
@@ -67,6 +68,7 @@ class VerifierTest extends Specification {
             references.add(bad, new Digest('md5', 'a' * 32), 'params.bad')
             final verifier = new Verifier(Mock(Session), Mock(ChecksumProcess), references)
             final late = Mock(TaskHandler)
+            final local = Mock(LocalTaskHandler)
             final launches = []
             verifier.admit(task(1, good)) { launches << 'good' }
             verifier.admit(task(2, bad)) { launches << 'bad' }
@@ -85,6 +87,11 @@ class VerifierTest extends Specification {
         then:
             late.getTask() >> task(4, good)
             1 * late.kill()
+        when: 'a local task may not have a process to kill yet'
+            verifier.submitted(local)
+        then:
+            local.getTask() >> task(5, good)
+            0 * local.kill()
     }
 
     def 'the time of a check is what the job measured'() {
