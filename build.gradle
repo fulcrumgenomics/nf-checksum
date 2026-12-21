@@ -37,4 +37,5 @@ test {
     dependsOn 'stagePlugin'
     systemProperty 'checksum.pluginsDir', pluginsDir.get().asFile.path
     systemProperty 'checksum.version', version
+    inputs.property 'nextflowVersion', System.getenv('NXF_VER') ?: ''
 }
