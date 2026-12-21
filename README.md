@@ -101,8 +101,17 @@ A checksum in the config replaces the one in the schema, and `checksum.params.ge
 
 ### Overriding a Reference
 
-A checksum belongs to the parameter, so a run with a different `--genome` fails unless the checksum changes too.
-To let users bring their own reference, give the checksum its own parameter:
+A checksum belongs to the parameter, whether it is set in the config or the schema, so a run with a different `--genome` fails unless the checksum changes too.
+Change both in a config file of your own, and pass it with `-c`:
+
+```nextflow
+params.genome = '/data/refs/other.fa'
+checksum.params.genome = 'sha256:2f3eff5c6e462a4bcebbdf5f8a8833217acbbbb568707a62520c66482b11aad7'
+```
+
+To skip the check instead, set `checksum.params.genome = false`.
+
+If users should be able to do this with command line options alone, a pipeline can give the checksum its own parameter:
 
 ```nextflow
 params.genome_checksum = 'sha256:7fb8b3667e2c4886ef2a3fa67f7e7d44da1e5b8eb140679ae2ea58dc0a5abd2a'
