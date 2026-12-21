@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+job=$(( ( RANDOM << 15 | RANDOM ) + 1000 ))
+( echo R > "${FAKE_SLURM_STATE}/${job}"; bash "$1" > /dev/null 2>&1; rm -f "${FAKE_SLURM_STATE}/${job}" ) < /dev/null > /dev/null 2>&1 &
+echo "Submitted batch job ${job}"

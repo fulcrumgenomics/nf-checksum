@@ -1,0 +1,157 @@
+package com.fulcrumgenomics.nextflow.plugin
+
+import nextflow.file.FileHolder
+import spock.lang.Specification
+import spock.lang.TempDir
+
+import java.nio.file.Files
+import java.nio.file.Path
+
+class ReferencesTest extends Specification {
+
+    static final String A = 'a' * 64
+    static final String B = 'b' * 64
+
+    @TempDir
+    Path dir
+
+    private Path touch(String name, String text = '') {
+        final path = dir.resolve(name)
+        Files.createDirectories(path.parent)
+        path.text = text
+        path
+    }
+
+    private References load(Map config, Map params = [:]) {
+        References.load(new ChecksumConfig(config), params, dir)
+    }
+
+    private static List<String> used(References references, Path... inputs) {
+        references.usedBy(inputs.collect { new FileHolder(it) })*.name.sort()
+    }
+
+    def 'a reference is used by an input that is the file or a directory above it'() {
+        given:
+            touch('refs/vep/116/info.txt')
+            touch('refs/vep2/info.txt')
+            final references = load(files: [("${dir}/refs/vep/116/info.txt".toString()): A])
+        expect:
+            used(references, dir.resolve('refs/vep/116/info.txt')) == ['info.txt']
+            used(references, dir.resolve('refs/vep')) == ['info.txt']
+            used(references, dir.resolve('refs/vep/../vep/116')) == ['info.txt']
+            used(references, dir.resolve('refs/vep2')) == []
+            used(references, dir.resolve('refs/ve')) == []
+    }
+
+    def 'a reference is found through a symbolic link on either side'() {
+        given:
+            touch('real/genome.fa')
+            Files.createSymbolicLink(dir.resolve('link'), dir.resolve('real'))
+        expect:
+            used(load(files: [("${dir}/${configured}/genome.fa".toString()): A]), dir.resolve(input).toRealPath()) == ['genome.fa']
+        where:
+            configured | input
+            'link'     | 'real/genome.fa'
+            'link'     | 'link'
+            'real'     | 'link/genome.fa'
+    }
+
+    def 'params are read by name, nested or not, and skipped when unset'() {
+        given:
+            final params = [genome: touch('genome.fa').toString(), refs: [dbsnp: touch('dbsnp.vcf')], unset: null, off: false]
+        expect:
+            load([params: [genome: A, refs: [dbsnp: B], unset: A, off: A]], params).all.collectEntries { [it.source, it.expected.hex] } == ['params.genome': A, 'params.refs.dbsnp': B]
+    }
+
+    def 'a checksum for a parameter that does not exist or is not one path is an error'() {
+        when:
+            load([params: [genome: A]], params)
+        then:
+            final error = thrown(ChecksumException)
+            error.message.contains(reason)
+        where:
+            params                || reason
+            [genom: '/x']         || "no such parameter"
+            [genome: ['/x', '/y']] || 'not one path'
+    }
+
+    def 'a checksum file applies to each file of a directory and to a single file by name'() {
+        given:
+            final sums = touch('SHA256SUMS', "${A}  116/info.txt\n${B}  116/17/all_vars.gz\n").toString()
+            touch('vep/116/info.txt')
+            touch('elsewhere/info.txt')
+        when:
+            final directory = load([params: [vep: sums]], [vep: "${dir}/vep".toString()])
+        then:
+            directory.all*.uri == ["${dir}/vep/116/info.txt", "${dir}/vep/116/17/all_vars.gz"]*.toString()
+            directory.all*.source.unique() == ['params.vep (SHA256SUMS)']
+        when:
+            final file = load([params: [info: sums]], [info: "${dir}/elsewhere/info.txt".toString()])
+        then:
+            file.all*.expected*.hex == [A]
+    }
+
+    def 'manifests cover the files beside them'() {
+        given:
+            final sums = touch('refs/MD5SUMS', "${'c' * 32}  bwa/genome.bwt\n").toString()
+        expect:
+            load(manifests: manifests(sums)).all*.uri == ["${dir}/refs/bwa/genome.bwt".toString()]
+        where:
+            manifests << [{ it }, { [it] }]
+    }
+
+    def 'the schema gives checksums unless the config has its own'() {
+        given:
+            touch('nextflow_schema.json', """{
+                "\$defs": {"refs": {"properties": {
+                    "genome": {"type": "string", "checksum": "sha256:${A}"},
+                    "dbsnp": {"type": "string", "checksum": "${A}"},
+                    "vep": {"type": "string", "checksum": "assets/SHA256SUMS"},
+                    "other": {"type": "string"},
+                    "nested": {"type": "object", "properties": {"bed": {"checksum": "${B}"}}}
+                }}},
+                "properties": {"top": {"checksum": "${B}"}}
+            }""")
+            touch('assets/SHA256SUMS', "${B}  info.txt\n")
+            Files.createDirectories(dir.resolve('vep'))
+            final params = [genome: '/r/genome.fa', dbsnp: '/r/dbsnp.vcf', vep: "${dir}/vep".toString(), other: '/r/o', nested: [bed: '/r/n.bed'], top: '/r/t']
+        expect:
+            load([params: [genome: B, dbsnp: false]], params).all.collectEntries { [it.name, it.expected.hex] } == ['genome.fa': B, 'info.txt': B, 'n.bed': B, t: B]
+            load([schema: false], params).empty
+    }
+
+    def 'a schema that is missing is an error only when it was asked for'() {
+        expect:
+            load([:]).empty
+        when:
+            load([schema: 'other_schema.json'])
+        then:
+            final error = thrown(ChecksumException)
+            error.message.startsWith('The parameter schema does not exist')
+    }
+
+    def 'one file may be configured twice only with one checksum'() {
+        given:
+            final path = '/r/genome.fa'
+        expect:
+            load([params: [genome: A], files: [(path): A]], [genome: path]).all.size() == 1
+        when:
+            load([params: [genome: A], files: [(path): B]], [genome: path])
+        then:
+            final error = thrown(ChecksumException)
+            error.message.startsWith('Two different checksums for /r/genome.fa')
+    }
+
+    def 'an unreadable checksum file or an invalid digest is an error that says where it is configured'() {
+        when:
+            load([params: [genome: spec]], [genome: '/r/genome.fa'])
+        then:
+            final error = thrown(ChecksumException)
+            error.message.contains(reason)
+            error.message.endsWith('(params.genome)')
+        where:
+            spec                  || reason
+            '/missing/SHA256SUMS' || 'Could not read the checksum file /missing/SHA256SUMS'
+            'sha256:abc'          || 'Not a valid sha256 checksum'
+    }
+}

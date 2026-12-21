@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+echo "$*" >> "${FAKE_AWS_LOG}"
+[ "$1 $2 $3" = "s3 cp --only-show-errors" ] && [ "$5" = "-" ] || exit 2
+cat "${FAKE_AWS_ROOT}/${4#s3://}"

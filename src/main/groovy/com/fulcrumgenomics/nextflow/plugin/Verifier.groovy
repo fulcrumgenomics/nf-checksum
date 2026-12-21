@@ -1,0 +1,110 @@
+package com.fulcrumgenomics.nextflow.plugin
+
+import com.fulcrumgenomics.nextflow.plugin.Reference.Status
+import groovy.transform.CompileStatic
+import groovy.transform.TupleConstructor
+import groovy.util.logging.Slf4j
+import nextflow.Session
+import nextflow.processor.ErrorStrategy
+import nextflow.processor.TaskHandler
+import nextflow.processor.TaskRun
+import nextflow.util.Duration
+
+/** Holds back each task that needs a reference until that reference is verified, and checks each reference once. */
+@Slf4j(category = 'nextflow.checksum')
+@CompileStatic
+class Verifier {
+
+    @TupleConstructor
+    private static class HeldTask {
+        final Collection<Reference> references
+        final Runnable launch
+    }
+
+    private final Session session
+    private final ChecksumProcess process
+    private final References references
+    private final List<List<Reference>> batches = Collections.synchronizedList(new ArrayList<List<Reference>>())
+    private final List<HeldTask> held = []
+
+    Verifier(Session session, ChecksumProcess process, References references) {
+        this.session = session
+        this.process = process
+        this.references = references
+    }
+
+    /** Launch the task now if its references are verified, or else as soon as they are. */
+    void admit(TaskRun task, Runnable launch) {
+        final needed = ChecksumProcess.owns(task.processor) ? [] as Set<Reference> : references.usedBy(task.inputFiles)
+        synchronized (this) {
+            final unverified = needed.findAll { !it.verified }
+            if (unverified) {
+                log.debug "Holding task '${task.lazyName()}' until ${unverified.size()} reference(s) are verified"
+                held << new HeldTask(unverified, launch)
+                check(unverified.findAll { it.unchecked })
+                return
+            }
+        }
+        launch.run()
+    }
+
+    /** A cached task does not run again, so it neither waits for a check nor starts one. */
+    synchronized void cached(TaskRun task) {
+        references.usedBy(task.inputFiles).findAll { it.status == Status.NOT_USED }.each { it.status = Status.CACHED }
+    }
+
+    void completed(TaskHandler handler) {
+        final task = handler.task
+        if (task.aborted || task.errorAction == ErrorStrategy.RETRY) {
+            return
+        }
+        final batch = batches[task.context.get('id') as int]
+        if (task.failed) {
+            batch.each { it.status = Status.FAILED }
+            return
+        }
+        final digests = ChecksumProcess.digests(task, batch.size())
+        final elapsed = Duration.of(Math.max(0, handler.completeTimeMillis - handler.submitTimeMillis))
+        batch.eachWithIndex { Reference reference, int index ->
+            reference.elapsed = elapsed
+            reference.computed = digests[index]
+            reference.status = digests[index] == reference.expected.hex ? Status.VERIFIED : Status.MISMATCHED
+        }
+        final mismatched = batch.findAll { !it.verified }
+        if (mismatched) {
+            throw new ChecksumException(describe(mismatched))
+        }
+        log.debug "Verified ${Reference.describe(batch)}"
+        release()
+    }
+
+    /** Submit one job per setting and algorithm, so the files of one checksum file are checked together. */
+    private void check(Collection<Reference> unchecked) {
+        unchecked.groupBy { [it.setting, it.expected.algorithm] }.values().each { batch ->
+            batch.each { it.status = Status.CHECKING }
+            batches << batch
+            process.submit(batches.size() - 1, Reference.describe(batch), batch)
+        }
+    }
+
+    private void release() {
+        final List<HeldTask> ready
+        synchronized (this) {
+            ready = held.findAll { task -> task.references.every { it.verified } }
+            held.removeAll(ready)
+        }
+        try {
+            ready.each { it.launch.run() }
+        }
+        catch (Throwable e) {
+            session.abort(e)
+        }
+    }
+
+    private static String describe(List<Reference> mismatched) {
+        final details = mismatched.collect { reference ->
+            "  ${reference.uri}\n    expected: ${reference.expected}\n    computed: ${reference.computed ? "${reference.expected.algorithm}:${reference.computed}" : 'nothing'}"
+        }
+        "Reference checksum mismatch, so no task that needs ${mismatched.size() == 1 ? 'this file' : 'these files'} was started:\n${details.join('\n')}"
+    }
+}

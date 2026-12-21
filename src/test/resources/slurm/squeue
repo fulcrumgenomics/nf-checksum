@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+cd "${FAKE_SLURM_STATE}" || exit 1
+for job in *; do
+    [ -f "${job}" ] && echo "${job} R"
+done
+exit 0
