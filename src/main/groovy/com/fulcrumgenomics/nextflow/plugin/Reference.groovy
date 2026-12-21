@@ -9,7 +9,7 @@ import java.nio.file.Path
 @CompileStatic
 class Reference {
 
-    static enum Status { NOT_USED, CACHED, CHECKING, VERIFIED, MISMATCHED, FAILED }
+    static enum Status { SKIPPED, NOT_USED, CACHED, CHECKING, VERIFIED, MISMATCHED, FAILED }
 
     final Path path
     final Digest expected

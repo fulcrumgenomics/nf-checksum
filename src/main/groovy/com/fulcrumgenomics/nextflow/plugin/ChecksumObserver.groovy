@@ -19,6 +19,7 @@ class ChecksumObserver implements TraceObserverV2 {
 
     private final AtomicInteger openProcesses = new AtomicInteger()
     private Session session
+    private Throwable failure
     private ChecksumConfig config
     private ChecksumProcess process
     private References references
@@ -30,6 +31,16 @@ class ChecksumObserver implements TraceObserverV2 {
 
     @Override
     void onFlowCreate(Session session) {
+        this.session = session
+        try {
+            start()
+        }
+        catch (Throwable e) {
+            failure = e
+        }
+    }
+
+    private void start() {
         final config = new ChecksumConfig((session.config.checksum ?: [:]) as Map)
         if (!config.enabled) {
             log.warn 'Reference checksums are not verified because checksum.enabled is false'
@@ -39,9 +50,8 @@ class ChecksumObserver implements TraceObserverV2 {
             log.debug 'Reference checksums are not verified in a run without real tasks'
             return
         }
-        this.session = session
         this.config = config
-        orAbort { process = new ChecksumProcess(session, config.stream) }
+        process = new ChecksumProcess(session, config.stream)
     }
 
     @Override
@@ -49,8 +59,11 @@ class ChecksumObserver implements TraceObserverV2 {
         if (process == null) {
             return
         }
-        if (ChecksumProcess.owns(processor)) {
+        if (ChecksumProcess.owns(processor) && process.requested) {
             process.configure(processor)
+        }
+        else if (ChecksumProcess.owns(processor)) {
+            failure = new ChecksumException("The pipeline already has a process called ${ChecksumProcess.NAME}, which is what nf-checksum calls its own")
         }
         else {
             openProcesses.incrementAndGet()
@@ -59,10 +72,13 @@ class ChecksumObserver implements TraceObserverV2 {
 
     @Override
     void onFlowBegin() {
-        if (process == null) {
-            return
-        }
         orAbort {
+            if (failure != null) {
+                throw failure
+            }
+            if (process == null) {
+                return
+            }
             references = References.load(config, session.params, session.baseDir)
             if (!references.empty) {
                 verifier = new Verifier(session, process, references)
@@ -81,6 +97,13 @@ class ChecksumObserver implements TraceObserverV2 {
     @Override
     void onTaskCached(TaskEvent event) {
         verifier?.cached(event.handler.task)
+    }
+
+    @Override
+    void onTaskSubmit(TaskEvent event) {
+        if (verifier != null) {
+            orAbort { verifier.submitted(event.handler.task) }
+        }
     }
 
     @Override

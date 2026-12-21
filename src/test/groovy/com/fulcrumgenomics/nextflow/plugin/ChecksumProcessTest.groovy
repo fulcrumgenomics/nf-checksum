@@ -22,4 +22,13 @@ class ChecksumProcessTest extends Specification {
         where:
             name << ['plain.fa', "it's a \$ref `x`.fa", 'a"b\\c.fa']
     }
+
+    def 'references are not streamed on Fargate, where Nextflow does not use the aws command'() {
+        expect:
+            ChecksumProcess.downloadCommand([aws: [batch: [platformType: type]]], 'awsbatch', false) == command
+        where:
+            type      || command
+            'fargate' || ''
+            'ec2'     || 'aws s3 cp --only-show-errors'
+    }
 }

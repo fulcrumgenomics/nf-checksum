@@ -13,6 +13,8 @@ import java.nio.file.Path
 import java.nio.file.StandardCopyOption
 import java.nio.file.attribute.FileTime
 import java.security.MessageDigest
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 /** End-to-end tests that run a small pipeline with the built plugin and a real Nextflow. */
 @Execution(ExecutionMode.CONCURRENT)
@@ -30,6 +32,7 @@ class PipelineTest extends Specification {
     @Immutable
     static class Result {
         int exit
+        boolean hung
         String output
         List<List<String>> tasks
 
@@ -78,11 +81,19 @@ class PipelineTest extends Specification {
         ] + env)
         builder.environment().keySet().removeAll(AGENT_VARIABLES)
         final process = builder.start()
+        final hung = new AtomicBoolean()
+        Thread.startDaemon {
+            if (!process.waitFor(45, TimeUnit.SECONDS)) {
+                hung.set(true)
+                process.descendants().each { it.destroyForcibly() }
+                process.destroyForcibly()
+            }
+        }
         final output = process.inputStream.text
         final trace = dir.resolve('trace.txt')
         final tasks = Files.exists(trace) ? trace.readLines().drop(1)*.split('\t')*.toList() : []
         Files.deleteIfExists(trace)
-        new Result(process.waitFor(), output, tasks)
+        new Result(process.waitFor(), hung.get(), output, tasks)
     }
 
     private List<Map<String, String>> report() {
@@ -157,14 +168,16 @@ class PipelineTest extends Specification {
             report()*.status == ['failed']
     }
 
-    def 'a reference that does not exist fails the run'() {
+    def 'a file that a checksum file lists but the directory lacks fails the run'() {
+        given:
+            write('refs/vep/b/info.txt', 'x')
+            final sums = write('SHA256SUMS', "${sha256('x')}  b/info.txt\n${sha256('y')}  b/missing.txt\n")
         when:
-            final result = run("checksum.files = ['${dir}/refs/vep/missing.txt': '${'0' * 64}', '${dir}/refs/vep/b/info.txt': '${digest(write('refs/vep/b/info.txt', 'x'))}']",
-                ['--genome', "${write('genome.fa', 'ACGT')}", '--annotations', "${dir}/refs/vep"])
+            final result = run("checksum.params.annotations = '${sums}'", ['--genome', "${write('genome.fa', 'ACGT')}", '--annotations', "${dir}/refs/vep"])
         then:
             result.exit != 0
             result.count('ANNOTATE') == 0
-            result.output.contains("nf-checksum: could not compute the sha256sum of ${dir}/refs/vep/missing.txt")
+            result.output.contains("nf-checksum: could not compute the sha256sum of ${dir}/refs/vep/b/missing.txt")
     }
 
     def 'a resumed run with only cached tasks checks nothing'() {
@@ -284,6 +297,8 @@ class PipelineTest extends Specification {
             result.count('NF_CHECKSUM') == checks
             result.output.contains('change its checksum too: --genome_checksum') != succeeds
             result.count('ALIGN') == (succeeds ? 2 : 0)
+            result.output.contains('other.fa') || succeeds
+            result.output.contains('Reference checksums: 1 skipped') == (checksum == 'false')
         where:
             checksum            || succeeds | checks
             null                || false    | 1
@@ -303,6 +318,11 @@ class PipelineTest extends Specification {
             "params { genom = '${'0' * 64}' }"        || "There is a checksum for the parameter 'genom', but the pipeline has no such parameter"
             "params { genome = '/missing/MD5SUMS' }"  || 'Could not read the checksum file /missing/MD5SUMS'
             "files = ['nope://x/y': '${'0' * 64}']"   || 'Could not verify reference checksums'
+            "files = ['/missing.fa': '${'0' * 64}']"  || 'There is a checksum for /missing.fa, but there is no such file'
+            "files = '/refs/SHA256SUMS'"              || 'The setting checksum.files must be a map'
+            "params = '${'0' * 64}'"                  || 'The setting checksum.params must be a map'
+            "params { genome = null }"                || "The checksum for the parameter 'genome' is not set"
+            "enabled = 'maybe'"                       || 'The setting checksum.enabled must be true or false'
     }
 
     def 'nothing is checked in a stub run or when disabled'() {
@@ -354,11 +374,125 @@ class PipelineTest extends Specification {
                 workflow { NF_CHECKSUM([0, 'genome.fa', 'sha256sum', 'aws s3 cp --only-show-errors', [params.source], []]).view { it.text } }
             '''.stripIndent())
         when:
-            final result = run("params.source = \"${ChecksumProcess.quote("s3://bucket/it's genome.fa").replace('\\', '\\\\')}\"", [],
+            final result = run("checksum.enabled = false\nparams.source = \"${ChecksumProcess.quote("s3://bucket/it's genome.fa").replace('\\', '\\\\')}\"", [],
                 [PATH: "${RESOURCES}/aws:${System.getenv('PATH')}".toString(), FAKE_AWS_ROOT: "${dir}/s3".toString(), FAKE_AWS_LOG: log.toString()], script)
         then:
             result.exit == 0
             result.output.contains("0\t${digest(genome)}")
             log.text == "s3 cp --only-show-errors s3://bucket/it's genome.fa -\n"
+    }
+
+    def 'settings meant for every process do not break the check'() {
+        given:
+            final genome = write('genome.fa', 'ACGT')
+            final config = "checksum.params.genome = '${digest(genome)}'\n${setting}"
+        when:
+            final first = run(config, ['--genome', "${genome}", '--samples', '1'])
+            final second = run(config, ['--genome', "${genome}", '--samples', '2', '-resume'])
+        then:
+            [first.hung, second.hung] == [false, false]
+            [first.exit, second.exit] == [0, 0]
+            [first, second]*.count('NF_CHECKSUM') == [1, 1]
+            !Files.exists(dir.resolve('kept/digests.tsv'))
+        where:
+            setting << [
+                "process { withName: '.*' { cache = 'lenient' } }",
+                "process.storeDir = 'kept'",
+                "process { withName: 'NF_.*' { publishDir = [path: 'kept', mode: 'move'] } }",
+                "process { withName: 'NF_.*' { when = { false } } }",
+            ]
+    }
+
+    def 'job arrays do not block the check'() {
+        given:
+            final genome = write('genome.fa', 'ACGT')
+            final state = Files.createDirectories(dir.resolve('slurm'))
+        when:
+            final result = run("""
+                checksum.params.genome = '${digest(genome)}'
+                process { executor = 'slurm'; array = 5 }
+                executor.queueStatInterval = '500ms'
+            """, ['--genome', "${genome}"], [PATH: "${RESOURCES}/slurm:${System.getenv('PATH')}".toString(), FAKE_SLURM_STATE: state.toString()])
+        then:
+            !result.hung
+            result.exit == 0
+            result.count('CALL') == 2
+    }
+
+    def 'a run that is already ending is not held up by a late check'() {
+        given:
+            final genome = write('genome.fa', 'ACGT')
+            final script = write('finish.nf', '''
+                process FAIL {
+                    script:
+                    'exit 1'
+                }
+                process LONG {
+                    script:
+                    'sleep 6'
+                }
+                process SLOW {
+                    input:
+                    path(genome)
+                    script:
+                    Thread.sleep(4000)
+                    "cat ${genome}"
+                }
+                workflow {
+                    FAIL()
+                    LONG()
+                    SLOW(file(params.genome))
+                }
+            '''.stripIndent())
+        when:
+            final result = run("params.genome = '${genome}'\nchecksum.params.genome = '${digest(genome)}'\nprocess.errorStrategy = 'finish'", [], [:], script)
+        then:
+            !result.hung
+            result.exit != 0
+    }
+
+    def 'a path that could be two files stops the run'() {
+        given:
+            write('site/refs/genome.fa', 'CORRUPT')
+            final good = write('releases/refs/genome.fa', 'ACGT')
+            Files.createDirectories(dir.resolve('releases/v2'))
+            Files.createSymbolicLink(dir.resolve('site/current'), Path.of('../releases/v2'))
+        when:
+            final result = run("checksum.params.genome = '${digest(good)}'", ['--genome', "${dir}/site/current/../refs/genome.fa"])
+        then:
+            result.exit != 0
+            result.tasks.empty
+            result.output.contains("because '..' follows a symbolic link")
+    }
+
+    def 'a parameter that is a pattern stops the run'() {
+        given:
+            final genome = write('refs/genome.fa', 'ACGT')
+        when:
+            final result = run("checksum.params.genome = '${digest(genome)}'", ['--genome', "${dir}/refs/genome.{fa,fasta}"])
+        then:
+            result.exit != 0
+            result.tasks.empty
+            result.output.contains("its value is not one path")
+    }
+
+    def 'a pipeline with its own process called NF_CHECKSUM is refused'() {
+        given:
+            final genome = write('genome.fa', 'ACGT')
+            final script = write('own.nf', '''
+                process NF_CHECKSUM {
+                    input:
+                    path(genome)
+                    script:
+                    "cat ${genome}"
+                }
+                workflow { NF_CHECKSUM(file(params.genome)) }
+            '''.stripIndent())
+        when:
+            final result = run("params.genome = '${genome}'\nchecksum.params.genome = '${'0' * 64}'", [], [:], script)
+        then:
+            result.exit != 0
+            result.tasks.empty
+            result.output.contains('already has a process called NF_CHECKSUM')
     }
 }

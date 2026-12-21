@@ -1,5 +1,7 @@
 package com.fulcrumgenomics.nextflow.plugin
 
+import com.sun.net.httpserver.HttpServer
+import nextflow.file.FileHelper
 import nextflow.file.FileHolder
 import spock.lang.Specification
 import spock.lang.TempDir
@@ -116,7 +118,7 @@ class ReferencesTest extends Specification {
             Files.createDirectories(dir.resolve('vep'))
             final params = [genome: '/r/genome.fa', dbsnp: '/r/dbsnp.vcf', vep: "${dir}/vep".toString(), other: '/r/o', nested: [bed: '/r/n.bed'], top: '/r/t']
         expect:
-            load([params: [genome: B, dbsnp: false]], params).all.collectEntries { [it.name, it.expected.hex] } == ['genome.fa': B, 'info.txt': B, 'n.bed': B, t: B]
+            load([params: [genome: B, dbsnp: false]], params).all.collectEntries { [it.name, it.expected?.hex] } == ['genome.fa': B, 'dbsnp.vcf': null, 'info.txt': B, 'n.bed': B, t: B]
             load([schema: false], params).empty
     }
 
@@ -132,14 +134,14 @@ class ReferencesTest extends Specification {
 
     def 'one file may be configured twice only with one checksum'() {
         given:
-            final path = '/r/genome.fa'
+            final path = touch('genome.fa').toString()
         expect:
             load([params: [genome: A], files: [(path): A]], [genome: path]).all.size() == 1
         when:
             load([params: [genome: A], files: [(path): B]], [genome: path])
         then:
             final error = thrown(ChecksumException)
-            error.message.startsWith('Two different checksums for /r/genome.fa')
+            error.message.startsWith("Two different checksums for ${path}")
     }
 
     def 'an unreadable checksum file or an invalid digest is an error that says where it is configured'() {
@@ -175,5 +177,66 @@ class ReferencesTest extends Specification {
             final references = load([files: [(genome.toString()): 'a' * 64]])
         expect:
             references.settingFor(references.all.first()) == null
+    }
+
+    def 'an input is matched to the file that its path really is'() {
+        given:
+            final good = touch('releases/refs/genome.fa', 'good')
+            final other = touch('site/refs/genome.fa', 'other')
+            Files.createDirectories(dir.resolve('releases/v2'))
+            Files.createSymbolicLink(dir.resolve('site/current'), Path.of('../releases/v2'))
+            final input = dir.resolve('site/current/../refs/genome.fa')
+        expect:
+            used(load(files: [(good.toString()): A]), input) == ['genome.fa']
+            used(load(files: [(other.toString()): A]), input) == []
+    }
+
+    def 'entries of a remote checksum file may start with a dot or a parent directory'() {
+        given:
+            def sums = "${A}  ./genome.fa\n${B}  ../other/./dbsnp.vcf\n".bytes
+            def server = HttpServer.create(new InetSocketAddress(InetAddress.loopbackAddress, 0), 0)
+            server.createContext('/refs/SHA256SUMS') { exchange ->
+                exchange.sendResponseHeaders(200, sums.length)
+                exchange.responseBody.withCloseable { it.write(sums) }
+            }
+            server.start()
+            def root = "http://${server.address.hostString}:${server.address.port}"
+        when:
+            def references = load(manifests: "${root}/refs/SHA256SUMS".toString())
+        then:
+            used(references, FileHelper.asPath("${root}/refs/genome.fa".toString())) == ['genome.fa']
+            used(references, FileHelper.asPath("${root}/other/dbsnp.vcf".toString())) == ['dbsnp.vcf']
+        cleanup:
+            server.stop(0)
+    }
+
+    def 'a checksum file for a directory may only list files in it'() {
+        given:
+            touch('vep/info.txt')
+            final sums = touch('SHA256SUMS', "${A}  ${entry}\n")
+        when:
+            load([params: [vep: sums.toString()]], [vep: "${dir}/vep".toString()])
+        then:
+            final e = thrown(ChecksumException)
+            e.message.contains("which is not in ${dir}/vep")
+        where:
+            entry << ['/old/refs/vep/info.txt', '../info.txt', 'sub/../../info.txt']
+    }
+
+    def 'checksums of different algorithms for one file are all used'() {
+        given:
+            final genome = touch('genome.fa')
+            final references = load([params: [genome: A], files: [(genome.toString()): 'c' * 32]], [genome: genome.toString()])
+        expect:
+            references.usedBy([new FileHolder(genome)])*.expected*.algorithm.sort() == ['md5', 'sha256']
+    }
+
+    def 'a schema checksum that is not text is a mistake'() {
+        given:
+            touch('nextflow_schema.json', '{"properties": {"genome": {"checksum": ["' + A + '"]}}}')
+        when:
+            load([:], [genome: touch('genome.fa').toString()])
+        then:
+            thrown(ChecksumException)
     }
 }

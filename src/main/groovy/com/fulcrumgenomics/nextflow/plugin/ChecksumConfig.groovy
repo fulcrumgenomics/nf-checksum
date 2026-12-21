@@ -44,13 +44,38 @@ class ChecksumConfig implements ConfigScope {
     }
 
     ChecksumConfig(Map opts) {
-        this.enabled = opts.enabled == null ? true : opts.enabled as boolean
-        this.params = flatten((opts.params ?: [:]) as Map)
-        this.files = ((opts.files ?: [:]) as Map).collectEntries { path, spec -> [path.toString(), spec] }
-        this.manifests = (opts.manifests instanceof Collection ? opts.manifests : [opts.manifests]).findAll()*.toString()
+        this.enabled = flag(opts, 'enabled')
+        this.params = flatten(checksums(opts, 'params', 'parameter names'))
+        this.files = checksums(opts, 'files', 'paths').collectEntries { path, spec -> [path.toString(), spec] }
+        this.manifests = locations(opts)
         this.schema = opts.schema == null ? DEFAULT_SCHEMA : opts.schema
         this.report = opts.report?.toString()
-        this.stream = opts.stream == null ? true : opts.stream as boolean
+        this.stream = flag(opts, 'stream')
+    }
+
+    private static boolean flag(Map opts, String name) {
+        final value = opts[name] == null ? 'true' : opts[name].toString()
+        if (!(value in ['true', 'false'])) {
+            throw new ChecksumException("The setting checksum.${name} must be true or false, but it is: ${value}")
+        }
+        value == 'true'
+    }
+
+    private static Map checksums(Map opts, String name, String keys) {
+        final value = opts[name] == null ? [:] : opts[name]
+        if (!(value instanceof Map)) {
+            throw new ChecksumException("The setting checksum.${name} must be a map of ${keys} to checksums, but it is: ${value}")
+        }
+        value
+    }
+
+    private static List<String> locations(Map opts) {
+        final value = opts.containsKey('manifests') ? opts.manifests : []
+        final locations = value instanceof Collection ? value : [value]
+        if (locations.any { it == null || it == '' || it instanceof Map }) {
+            throw new ChecksumException("The setting checksum.manifests must be one or more paths of checksum files, but it is: ${value}")
+        }
+        locations*.toString()
     }
 
     private static Map<String, Object> flatten(Map nested, String prefix = '') {

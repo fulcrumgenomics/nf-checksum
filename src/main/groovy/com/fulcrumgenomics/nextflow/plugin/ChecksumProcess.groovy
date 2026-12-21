@@ -1,5 +1,6 @@
 package com.fulcrumgenomics.nextflow.plugin
 
+import groovy.transform.CompileDynamic
 import groovy.transform.CompileStatic
 import groovyx.gpars.dataflow.DataflowWriteChannel
 import groovyx.gpars.dataflow.operator.PoisonPill
@@ -38,22 +39,36 @@ class ChecksumProcess {
         processor.name == NAME
     }
 
-    /** A mismatch or a failed check must stop the run, whatever `errorStrategy` the pipeline sets for its processes. */
+    boolean isRequested() {
+        requests != null
+    }
+
+    /** Undo the settings for every process of a pipeline that would hide, skip or delay a check. */
+    @CompileDynamic
     void configure(TaskProcessor processor) {
         processor.config.put('errorStrategy', ErrorStrategy.RETRY)
+        processor.config.put('cache', false)
+        processor.config.put('storeDir', null)
+        processor.config.put('publishDir', [])
+        processor.config.put('when', true)
+        processor.closeProcess()
         executor = processor.executor
     }
 
-    void submit(int id, String label, List<Reference> references) {
+    /** Request one check, where a run that is already ending no longer stops the processes that join it. */
+    synchronized void submit(int id, String label, List<Reference> references) {
         if (requests == null) {
             requests = CH.create()
             definition.run([requests] as Object[])
         }
         final download = stream && references.every { it.uri.startsWith('s3://') } ? downloadCommand(session.config, executor.name, executor.isFusionEnabled()) : ''
         requests.bind([id, label, references.first().expected.tool, download, references.collect { quote(it.uri) }, download ? [] : references*.path])
+        if (session.cancelled || session.aborted) {
+            close()
+        }
     }
 
-    void close() {
+    synchronized void close() {
         requests?.bind(PoisonPill.instance)
     }
 
@@ -65,7 +80,7 @@ class ChecksumProcess {
 
     /** AWS Batch copies each S3 input to the disk of the job unless Fusion mounts it, so there it is worth streaming. */
     static String downloadCommand(Map config, String executorName, boolean fusion) {
-        if (executorName != 'awsbatch' || fusion) {
+        if (executorName != 'awsbatch' || fusion || config.navigate('aws.batch.platformType')?.toString()?.equalsIgnoreCase('fargate')) {
             return ''
         }
         final cli = config.navigate('aws.batch.cliPath') ?: 'aws'

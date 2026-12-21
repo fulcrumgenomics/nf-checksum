@@ -6,6 +6,7 @@ import groovy.transform.CompileDynamic
 import groovy.transform.CompileStatic
 import nextflow.file.FileHelper
 import nextflow.file.FileHolder
+import nextflow.file.FilePatternSplitter
 
 import java.nio.file.FileSystems
 import java.nio.file.Files
@@ -15,7 +16,7 @@ import java.nio.file.Path
 @CompileStatic
 class References {
 
-    private final Map<String, Reference> byUri = new LinkedHashMap<>()
+    private final Map<String, Reference> byKey = new LinkedHashMap<>()
     private final Map<String, Set<Reference>> byLocation = new HashMap<>()
     private final Map<String, String> settings = new HashMap<>()
 
@@ -25,30 +26,48 @@ class References {
         final specs = schemaSpecs(config, projectDir) + config.params
         specs.each { name, spec ->
             final value = paramValue(params, name)
-            if (isSet(spec) && value) {
-                references.settings["params.${name}".toString()] = optionOrSetting(name, spec.toString(), params)
-                references.add(toPath(value, name), spec.toString(), "params.${name}")
+            if (!value) {
+                return
             }
+            final source = "params.${name}".toString()
+            if (isOff(spec)) {
+                references.skip(value, source)
+                return
+            }
+            if (!spec) {
+                throw new ChecksumException("The checksum for the parameter '${name}' is not set; give its checksum, or false to skip the check")
+            }
+            references.settings[source] = optionOrSetting(name, spec.toString(), params)
+            references.add(toPath(value, name), spec.toString(), source)
         }
-        config.files.each { path, spec ->
-            if (isSet(spec)) {
-                references.add(FileHelper.asPath(path), spec.toString(), 'files')
+        config.files.each { file, spec ->
+            if (isOff(spec)) {
+                references.skip(file, 'files')
+                return
             }
+            if (!spec) {
+                throw new ChecksumException("The checksum for ${file} is not set; give its checksum, or false to skip the check")
+            }
+            final path = FileHelper.asPath(file)
+            if (!Files.exists(path)) {
+                throw new ChecksumException("There is a checksum for ${file}, but there is no such file")
+            }
+            references.add(path, spec.toString(), 'files')
         }
         config.manifests.each { location ->
             final path = FileHelper.asPath(location).toAbsolutePath()
             final sums = SumsFile.read(path)
-            sums.entries.each { file, digest -> references.add(path.resolveSibling(file), digest, path.toUriString()) }
+            sums.entries.each { file, digest -> references.add(listed(path.parent, file), digest, path.toUriString()) }
         }
         references
     }
 
     Collection<Reference> getAll() {
-        byUri.values()
+        byKey.values()
     }
 
     boolean isEmpty() {
-        byUri.isEmpty()
+        byKey.isEmpty()
     }
 
     /** The references that these task inputs are, or contain. */
@@ -74,16 +93,23 @@ class References {
         }
         final sums = located(source) { SumsFile.read(FileHelper.asPath(spec)) }
         if (Files.isDirectory(path)) {
-            sums.entries.each { file, digest -> add(path.resolve(file), digest, "${source} (${sums.name})") }
+            sums.entries.each { file, digest ->
+                final entry = listed(path, file)
+                if (!canonical(entry).startsWith("${canonical(path)}/")) {
+                    throw new ChecksumException("The checksum file ${sums.name} lists ${file}, which is not in ${path.toUriString()} (${source})")
+                }
+                add(entry, digest, "${source} (${sums.name})")
+            }
         }
         else {
             add(path, located(source) { sums.forFileName(path.fileName.toString()) }, "${source} (${sums.name})")
         }
     }
 
-    void add(Path path, Digest expected, String source) {
-        final locations = locations(path)
-        final existing = byUri[locations.first()]
+    void add(Path given, Digest expected, String source) {
+        final path = unambiguous(given, source)
+        final key = "${canonical(path)} ${expected.algorithm}".toString()
+        final existing = byKey[key]
         if (existing != null) {
             if (existing.expected != expected) {
                 throw new ChecksumException("Two different checksums for ${existing.uri}: ${existing.expected} from ${existing.source} and ${expected} from ${source}")
@@ -91,10 +117,51 @@ class References {
             return
         }
         final reference = new Reference(path, expected, source)
-        byUri[locations.first()] = reference
-        locations.collectMany { location -> lineage(location) }.each { location ->
+        byKey[key] = reference
+        locations(path).collectMany { location -> lineage(location) }.each { location ->
             byLocation.computeIfAbsent(location, { new LinkedHashSet<Reference>() }).add(reference)
         }
+    }
+
+    private void skip(Object value, String source) {
+        if (value instanceof Path || value instanceof CharSequence) {
+            final reference = new Reference(value instanceof Path ? value : FileHelper.asPath(value.toString()), null, source)
+            reference.status = Reference.Status.SKIPPED
+            byKey["${reference.uri} skipped by ${source}".toString()] = reference
+        }
+    }
+
+    /** The file that an entry of a checksum file stands for, where a remote path cannot resolve its own dots. */
+    private static Path listed(Path directory, String entry) {
+        if (entry.startsWith('/')) {
+            return Path.of(entry)
+        }
+        if (directory.fileSystem == FileSystems.default) {
+            return directory.resolve(entry)
+        }
+        Path path = directory
+        entry.tokenize('/').findAll { it != '.' }.each { part -> path = part == '..' ? path.parent : path.resolve(part) }
+        path
+    }
+
+    /** Nextflow's `file()` reads `link/..` as text but the system follows the link, so refuse a path where they differ. */
+    private static Path unambiguous(Path path, String source) {
+        if (path.fileSystem != FileSystems.default) {
+            return path
+        }
+        final normal = path.toAbsolutePath().normalize()
+        if (normal != path.toAbsolutePath() && (Files.exists(path) || Files.exists(normal)) && !isSameFile(path, normal)) {
+            throw new ChecksumException("The path ${path} could be two different files, because '..' follows a symbolic link; write it without '..' (${source})")
+        }
+        normal
+    }
+
+    private static boolean isSameFile(Path left, Path right) {
+        Files.exists(left) && Files.exists(right) && Files.isSameFile(left, right)
+    }
+
+    private static String canonical(Path path) {
+        path.fileSystem == FileSystems.default ? path.toAbsolutePath().normalize().toString() : path.toUriString().replaceAll('/+$', '')
     }
 
     /** The command line option that holds the checksum when there is exactly one, or else the config setting. */
@@ -103,17 +170,13 @@ class References {
         options.size() == 1 ? "--${options.first()}" : "checksum.params.${name}"
     }
 
-    /** The path as given and, for a local file that exists, the path with its symbolic links resolved. */
+    /** The path as given and, for a local file that exists, the path that the system opens for it. */
     private static List<String> locations(Path path) {
-        if (path.fileSystem != FileSystems.default) {
-            return [path.toUriString().replaceAll('/+$', '')]
+        if (path.fileSystem != FileSystems.default || !Files.exists(path)) {
+            return [canonical(path)]
         }
-        final absolute = path.toAbsolutePath().normalize()
-        final locations = [absolute.toString()]
-        if (Files.exists(absolute)) {
-            locations << absolute.toRealPath().toString()
-        }
-        locations.unique()
+        final real = path.toRealPath().toString()
+        isSameFile(path, path.toAbsolutePath().normalize()) ? [canonical(path), real].unique() : [real]
     }
 
     private static List<String> lineage(String location) {
@@ -136,8 +199,8 @@ class References {
     }
 
     /** A parameter given as `--checksum false` on the command line is text. */
-    private static boolean isSet(Object spec) {
-        spec && spec.toString() != 'false'
+    private static boolean isOff(Object spec) {
+        spec != null && spec.toString() == 'false'
     }
 
     private static Object paramValue(Map params, String name) {
@@ -156,7 +219,10 @@ class References {
             return value
         }
         if (value instanceof CharSequence) {
-            return FileHelper.asPath(value.toString())
+            final path = FileHelper.asPath(value.toString())
+            if (!FilePatternSplitter.GLOB.parse(value.toString()).isPattern() || Files.exists(path)) {
+                return path
+            }
         }
         throw new ChecksumException("There is a checksum for the parameter '${name}', but its value is not one path: ${value}")
     }
@@ -174,7 +240,7 @@ class References {
         }
         try {
             schemaProperties(new JsonSlurper().parse(Files.readAllBytes(path))).collectEntries { name, spec ->
-                [name, Digest.isDigest(spec) ? spec : projectDir.resolve(spec.replace('${projectDir}/', '')).toUriString()]
+                [name, isOff(spec) || Digest.isDigest(spec.toString()) ? spec : projectDir.resolve(spec.toString().replace('${projectDir}/', '')).toUriString()]
             }
         }
         catch (JsonException e) {
@@ -183,17 +249,20 @@ class References {
     }
 
     @CompileDynamic
-    private static Map<String, String> schemaProperties(Object schema, String prefix = '') {
+    private static Map<String, Object> schemaProperties(Object schema, String prefix = '') {
         if (!(schema instanceof Map)) {
             return [:]
         }
-        final Map<String, String> specs = [:]
+        final Map<String, Object> specs = [:]
         [schema['$defs'], schema.definitions].findAll { it instanceof Map }.each { groups ->
             groups.values().each { group -> specs.putAll(schemaProperties(group, prefix)) }
         }
         if (schema.properties instanceof Map) {
             schema.properties.each { name, property ->
-                if (property instanceof Map && property.checksum instanceof String) {
+                if (property instanceof Map && property.containsKey('checksum')) {
+                    if (!(property.checksum instanceof String || property.checksum == false)) {
+                        throw new ChecksumException("The checksum of '${prefix}${name}' in the parameter schema must be text or false, but it is: ${property.checksum}")
+                    }
                     specs[prefix + name] = property.checksum
                 }
                 specs.putAll(schemaProperties(property, "${prefix}${name}."))

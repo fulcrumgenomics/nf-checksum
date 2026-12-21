@@ -17,20 +17,20 @@ class ChecksumReport {
     private static final int SHORT_DIGEST = 12
     private static final String RESET = '\u001B[0m'
     private static final Map<Status, String> SYMBOLS = [
-        (Status.VERIFIED): '✔', (Status.MISMATCHED): '✘', (Status.FAILED): '✘', (Status.CHECKING): '?', (Status.CACHED): '↺', (Status.NOT_USED): '-',
+        (Status.VERIFIED): '✔', (Status.MISMATCHED): '✘', (Status.FAILED): '✘', (Status.CHECKING): '?', (Status.CACHED): '↺', (Status.NOT_USED): '-', (Status.SKIPPED): '-',
     ]
     private static final Map<Status, String> COLORS = [
-        (Status.VERIFIED): '\u001B[32m', (Status.MISMATCHED): '\u001B[31m', (Status.FAILED): '\u001B[31m', (Status.CHECKING): '\u001B[33m', (Status.CACHED): '\u001B[36m', (Status.NOT_USED): '\u001B[2m',
+        (Status.VERIFIED): '\u001B[32m', (Status.MISMATCHED): '\u001B[31m', (Status.FAILED): '\u001B[31m', (Status.CHECKING): '\u001B[33m', (Status.CACHED): '\u001B[36m', (Status.NOT_USED): '\u001B[2m', (Status.SKIPPED): '\u001B[33m',
     ]
     private static final Map<Status, String> COUNTED = [
-        (Status.VERIFIED): 'verified', (Status.MISMATCHED): 'mismatched', (Status.FAILED): 'failed', (Status.CHECKING): 'unfinished', (Status.CACHED): 'cached', (Status.NOT_USED): 'not used',
+        (Status.VERIFIED): 'verified', (Status.MISMATCHED): 'mismatched', (Status.FAILED): 'failed', (Status.CHECKING): 'unfinished', (Status.CACHED): 'cached', (Status.NOT_USED): 'not used', (Status.SKIPPED): 'skipped',
     ]
 
     final Collection<Reference> references
 
     String toTsv() {
         final header = ['source', 'path', 'algorithm', 'expected', 'computed', 'status'].join('\t')
-        final rows = references.collect { [it.source, it.uri, it.expected.algorithm, it.expected.hex, it.computed ?: '', it.status.name().toLowerCase()].join('\t') }
+        final rows = references.collect { [it.source, it.uri, it.expected?.algorithm ?: '', it.expected?.hex ?: '', it.computed ?: '', it.status.name().toLowerCase()].join('\t') }
         ([header] + rows).join('\n') + '\n'
     }
 
@@ -65,6 +65,9 @@ class ChecksumReport {
     }
 
     private static String digest(List<Reference> group) {
+        if (group.first().status == Status.SKIPPED) {
+            return ''
+        }
         final algorithms = group*.expected*.algorithm.unique().join(', ')
         group.size() == 1 ? "${algorithms}:${group.first().expected.hex.take(SHORT_DIGEST)}" : algorithms
     }
@@ -80,7 +83,9 @@ class ChecksumReport {
             case Status.CHECKING:
                 return 'the run ended before its check did'
             case Status.CACHED:
-                return 'only used by cached tasks, so not checked again'
+                return 'only used by cached tasks, so not checked in this run'
+            case Status.SKIPPED:
+                return 'skipped, because its checksum is false'
             default:
                 return 'not used by any task, so not checked'
         }

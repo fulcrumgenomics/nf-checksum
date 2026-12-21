@@ -164,7 +164,7 @@ Check a whole directory with a checksum file, such as the one that came with you
 fa986a4168b440004d4d8ae5b8572001bb0b79e333b1a7754954eddb894c71cd  synonyms.tsv
 ```
 
-Use its path in place of a checksum, and one job checks all the files:
+Use its path in place of a checksum, and one job checks every file that it lists:
 
 ```nextflow
 params.vep = "${projectDir}/refs/vep"

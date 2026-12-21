@@ -12,7 +12,7 @@ class SumsFile {
 
     private static final Pattern GNU = ~/^(\\?)([0-9A-Fa-f]{32,})\s+\*?(.+)$/
     private static final Pattern BSD = ~/^(\\?)([A-Za-z0-9-]+) ?\((.+)\) ?= ?([0-9A-Fa-f]+)$/
-    private static final Pattern ALGORITHM = ~/(?i)(md5|sha-?(?:1|224|256|384|512)|b2|blake2b)/
+    private static final Pattern ALGORITHM = ~/(?i)(md5|sha-?(?:1|224|256|384|512)|blake2b|(?<![a-z0-9])b2(?=sum|[^a-z0-9]|$))/
 
     final String name
     final Map<String, Digest> entries

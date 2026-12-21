@@ -7,8 +7,11 @@ import groovy.util.logging.Slf4j
 import nextflow.Session
 import nextflow.processor.ErrorStrategy
 import nextflow.processor.TaskHandler
+import nextflow.processor.TaskId
 import nextflow.processor.TaskRun
 import nextflow.util.Duration
+
+import java.util.concurrent.ConcurrentHashMap
 
 /** Holds back each task that needs a reference until that reference is verified, and checks each reference once. */
 @Slf4j(category = 'nextflow.checksum')
@@ -26,6 +29,7 @@ class Verifier {
     private final References references
     private final List<List<Reference>> batches = Collections.synchronizedList(new ArrayList<List<Reference>>())
     private final List<HeldTask> held = []
+    private final Set<TaskId> admitted = ConcurrentHashMap.newKeySet()
 
     Verifier(Session session, ChecksumProcess process, References references) {
         this.session = session
@@ -34,7 +38,11 @@ class Verifier {
     }
 
     /** Launch the task now if its references are verified, or else as soon as they are. */
-    void admit(TaskRun task, Runnable launch) {
+    void admit(TaskRun task, Runnable submit) {
+        final Runnable launch = {
+            admitted.add(task.id)
+            submit.run()
+        }
         final needed = ChecksumProcess.owns(task.processor) ? [] as Set<Reference> : references.usedBy(task.inputFiles)
         synchronized (this) {
             final unverified = needed.findAll { !it.verified }
@@ -46,6 +54,17 @@ class Verifier {
             }
         }
         launch.run()
+    }
+
+    /** Stop the run if a task that uses an unverified reference was submitted without being admitted. */
+    void submitted(TaskRun task) {
+        if (admitted.remove(task.id) || ChecksumProcess.owns(task.processor)) {
+            return
+        }
+        final unverified = references.usedBy(task.inputFiles).findAll { !it.verified }
+        if (unverified) {
+            throw new ChecksumException("Task '${task.lazyName()}' was submitted before its references were verified: ${unverified*.name.join(', ')}")
+        }
     }
 
     /** A cached task does not run again, so it neither waits for a check nor starts one. */

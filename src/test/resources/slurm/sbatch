@@ -1,4 +1,14 @@
 #!/usr/bin/env bash
 job=$(( ( RANDOM << 15 | RANDOM ) + 1000 ))
-( echo R > "${FAKE_SLURM_STATE}/${job}"; bash "$1" > /dev/null 2>&1; rm -f "${FAKE_SLURM_STATE}/${job}" ) < /dev/null > /dev/null 2>&1 &
+range=$(sed -n 's/^#SBATCH --array[ =]\([0-9]*\)-\([0-9]*\).*/\1 \2/p' "$1")
+if [ -n "$range" ]; then
+  set -- "$1" $range
+  for (( i=$2; i<=$3; i++ )); do
+    echo R > "${FAKE_SLURM_STATE}/${job}_${i}"
+    ( SLURM_ARRAY_TASK_ID=$i bash "$1" > /dev/null 2>&1; rm -f "${FAKE_SLURM_STATE}/${job}_${i}" ) < /dev/null > /dev/null 2>&1 &
+  done
+else
+  echo R > "${FAKE_SLURM_STATE}/${job}"
+  ( bash "$1" > /dev/null 2>&1; rm -f "${FAKE_SLURM_STATE}/${job}" ) < /dev/null > /dev/null 2>&1 &
+fi
 echo "Submitted batch job ${job}"

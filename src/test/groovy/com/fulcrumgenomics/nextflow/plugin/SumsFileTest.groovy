@@ -76,4 +76,16 @@ class SumsFileTest extends Specification {
             final missing = thrown(ChecksumException)
             missing.message == "No checksum for 'other.fa' in SHA256SUMS"
     }
+
+    def 'the file name decides between SHA-512 and BLAKE2'() {
+        expect:
+            SumsFile.parse(name, "${'a' * 128}  x\n").entries.x.algorithm == algorithm
+        where:
+            name                     || algorithm
+            'dbSNP_db2024.sha512'    || 'sha512'
+            'db2024.txt'             || 'sha512'
+            'B2SUMS'                 || 'b2'
+            'genome.fa.b2'           || 'b2'
+            'genome.blake2b'         || 'b2'
+    }
 }
