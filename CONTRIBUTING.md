@@ -21,6 +21,31 @@ Set `NXF_VER` to test with another version:
 NXF_VER=26.10.3 make test
 ```
 
+## Testing on AWS Batch
+
+Execute the following to test the plugin with real jobs on AWS Batch and real references in S3:
+
+```
+make e2e
+```
+
+The script `scripts/e2e.sh` uses your default AWS credentials to create an S3 bucket and a small Batch queue.
+It deletes every resource when it ends, and fails if any is left behind.
+
+## Testing on Slurm
+
+Build the plugin with `./gradlew stagePlugin` and copy this directory to the cluster.
+Then submit the test from there as a job, which submits small jobs of its own:
+
+```bash
+sbatch --account=<account> --time=2:00:00 --mem=8G --cpus-per-task=4 \
+    --wrap 'bash scripts/e2e-slurm.sh'
+```
+
+See the top of `scripts/e2e-slurm.sh` for its settings, such as an Apptainer image for the jobs.
+
+## Installing the Plugin Locally
+
 To install the plugin for use in local workflows (_e.g._ not internet connected), execute the following:
 
 ```
@@ -37,6 +62,14 @@ make install
 Held tasks wait before submission rather than before publication, for two reasons.
 They take up no slots in the queue, so they can never block the check they wait for.
 And a task that read a corrupt file is never cached, so a later `-resume` cannot reuse its results.
+
+## What Is Not Checked
+
+- References that a task takes as a string, or that a channel operator reads. Only `path` inputs are seen.
+- The copy of a reference that an executor makes for each task. The check reads the reference itself.
+- References that only cached tasks used, since those tasks do not run again.
+- Files in a directory that its checksum file does not list.
+- Files that a directory only links to, unless they are listed by a path in that directory.
 
 ## Using the Plugin Locally
 

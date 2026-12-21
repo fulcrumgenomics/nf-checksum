@@ -9,6 +9,10 @@ assemble:
 test:
 	./gradlew test --warning-mode all
 
+.PHONY: e2e
+e2e:
+	NF_CHECKSUM_E2E=1 bash scripts/e2e.sh
+
 .PHONY: clean
 clean:
 	rm -rf .nextflow*
