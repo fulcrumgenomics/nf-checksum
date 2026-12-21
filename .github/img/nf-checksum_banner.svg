@@ -1,8 +1,9 @@
-<svg width="1200" height="300" viewBox="0 0 1200 300" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="nf-checksum: one NF_CHECKSUM job compares the SHA-256 of genome.fa with the expected value and seals it as verified, which raises a railway signal from wait to go for a steam train of three ALIGN tasks loaded with reads, while a FASTQC railcar that needs no reference passes on its own track">
+<svg width="1200" height="300" viewBox="0 0 1200 300" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="nf-checksum: one NF_CHECKSUM job compares the SHA-256 of genome.fa with the expected value and seals it as verified, which raises a railway signal from wait to go for a steam train of three ALIGN tasks loaded with reads">
 <defs>
 <pattern id="hatch" width="5" height="5" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line x1="0" y1="0" x2="0" y2="5" stroke="#75908c" stroke-width="1.1"/></pattern>
 </defs>
 <rect width="1200" height="300" fill="#dcebfa"/>
+<g transform="translate(0 27)">
 <rect x="572" y="214" width="9" height="5" rx="1" fill="#dcebfa" stroke="#75908c" stroke-width="1"/>
 <rect x="591" y="214" width="9" height="5" rx="1" fill="#dcebfa" stroke="#75908c" stroke-width="1"/>
 <rect x="610" y="214" width="9" height="5" rx="1" fill="#dcebfa" stroke="#75908c" stroke-width="1"/>
@@ -35,38 +36,6 @@
 <rect x="1123" y="214" width="9" height="5" rx="1" fill="#dcebfa" stroke="#75908c" stroke-width="1"/>
 <rect x="1142" y="214" width="9" height="5" rx="1" fill="#dcebfa" stroke="#75908c" stroke-width="1"/>
 <line x1="566" y1="213" x2="1160" y2="213" stroke="#26443a" stroke-width="2.4" stroke-linecap="round"/>
-<rect x="572" y="269" width="9" height="5" rx="1" fill="#dcebfa" stroke="#75908c" stroke-width="1"/>
-<rect x="591" y="269" width="9" height="5" rx="1" fill="#dcebfa" stroke="#75908c" stroke-width="1"/>
-<rect x="610" y="269" width="9" height="5" rx="1" fill="#dcebfa" stroke="#75908c" stroke-width="1"/>
-<rect x="629" y="269" width="9" height="5" rx="1" fill="#dcebfa" stroke="#75908c" stroke-width="1"/>
-<rect x="648" y="269" width="9" height="5" rx="1" fill="#dcebfa" stroke="#75908c" stroke-width="1"/>
-<rect x="667" y="269" width="9" height="5" rx="1" fill="#dcebfa" stroke="#75908c" stroke-width="1"/>
-<rect x="686" y="269" width="9" height="5" rx="1" fill="#dcebfa" stroke="#75908c" stroke-width="1"/>
-<rect x="705" y="269" width="9" height="5" rx="1" fill="#dcebfa" stroke="#75908c" stroke-width="1"/>
-<rect x="724" y="269" width="9" height="5" rx="1" fill="#dcebfa" stroke="#75908c" stroke-width="1"/>
-<rect x="743" y="269" width="9" height="5" rx="1" fill="#dcebfa" stroke="#75908c" stroke-width="1"/>
-<rect x="762" y="269" width="9" height="5" rx="1" fill="#dcebfa" stroke="#75908c" stroke-width="1"/>
-<rect x="781" y="269" width="9" height="5" rx="1" fill="#dcebfa" stroke="#75908c" stroke-width="1"/>
-<rect x="800" y="269" width="9" height="5" rx="1" fill="#dcebfa" stroke="#75908c" stroke-width="1"/>
-<rect x="819" y="269" width="9" height="5" rx="1" fill="#dcebfa" stroke="#75908c" stroke-width="1"/>
-<rect x="838" y="269" width="9" height="5" rx="1" fill="#dcebfa" stroke="#75908c" stroke-width="1"/>
-<rect x="857" y="269" width="9" height="5" rx="1" fill="#dcebfa" stroke="#75908c" stroke-width="1"/>
-<rect x="876" y="269" width="9" height="5" rx="1" fill="#dcebfa" stroke="#75908c" stroke-width="1"/>
-<rect x="895" y="269" width="9" height="5" rx="1" fill="#dcebfa" stroke="#75908c" stroke-width="1"/>
-<rect x="914" y="269" width="9" height="5" rx="1" fill="#dcebfa" stroke="#75908c" stroke-width="1"/>
-<rect x="933" y="269" width="9" height="5" rx="1" fill="#dcebfa" stroke="#75908c" stroke-width="1"/>
-<rect x="952" y="269" width="9" height="5" rx="1" fill="#dcebfa" stroke="#75908c" stroke-width="1"/>
-<rect x="971" y="269" width="9" height="5" rx="1" fill="#dcebfa" stroke="#75908c" stroke-width="1"/>
-<rect x="990" y="269" width="9" height="5" rx="1" fill="#dcebfa" stroke="#75908c" stroke-width="1"/>
-<rect x="1009" y="269" width="9" height="5" rx="1" fill="#dcebfa" stroke="#75908c" stroke-width="1"/>
-<rect x="1028" y="269" width="9" height="5" rx="1" fill="#dcebfa" stroke="#75908c" stroke-width="1"/>
-<rect x="1047" y="269" width="9" height="5" rx="1" fill="#dcebfa" stroke="#75908c" stroke-width="1"/>
-<rect x="1066" y="269" width="9" height="5" rx="1" fill="#dcebfa" stroke="#75908c" stroke-width="1"/>
-<rect x="1085" y="269" width="9" height="5" rx="1" fill="#dcebfa" stroke="#75908c" stroke-width="1"/>
-<rect x="1104" y="269" width="9" height="5" rx="1" fill="#dcebfa" stroke="#75908c" stroke-width="1"/>
-<rect x="1123" y="269" width="9" height="5" rx="1" fill="#dcebfa" stroke="#75908c" stroke-width="1"/>
-<rect x="1142" y="269" width="9" height="5" rx="1" fill="#dcebfa" stroke="#75908c" stroke-width="1"/>
-<line x1="566" y1="268" x2="1160" y2="268" stroke="#26443a" stroke-width="2.4" stroke-linecap="round"/>
 <path d="M580,40 H648 L664,56 V132 H580 Z" fill="url(#hatch)" transform="translate(7 9)"/>
 <path d="M580,40 H648 L664,56 V132 H580 Z" fill="#f4f8fc" stroke="#26443a" stroke-linecap="round" stroke-linejoin="round" stroke-width="2.2"/>
 <path d="M648,40 V56 H664" fill="#dcebfa" stroke="#26443a" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.6"/>
@@ -188,19 +157,10 @@
 <circle cx="972" cy="153" r="3.2" fill="#f4f8fc" stroke="#75908c" stroke-width="1.3"/>
 <circle cx="965" cy="150" r="4.4" fill="#f4f8fc" stroke="#75908c" stroke-width="1.3"/>
 <circle cx="955" cy="149" r="5.4" fill="#f4f8fc" stroke="#75908c" stroke-width="1.3"/>
-<path d="M1052,255 V240 Q1052,234 1058,234 H1124 Q1138,235 1142,255 Z" fill="#f4f8fc" stroke="#26443a" stroke-linecap="round" stroke-linejoin="round" stroke-width="2.2"/>
-<text x="1092" y="249" font-family="ui-monospace, Menlo, Consolas, monospace" font-size="11" fill="#26443a" text-anchor="middle">FASTQC</text>
-<circle cx="1070" cy="261" r="6" fill="#f4f8fc" stroke="#26443a" stroke-width="2"/>
-<circle cx="1070" cy="261" r="1.5" fill="#26443a"/>
-<circle cx="1120" cy="261" r="6" fill="#f4f8fc" stroke="#26443a" stroke-width="2"/>
-<circle cx="1120" cy="261" r="1.5" fill="#26443a"/>
-<line x1="1018" y1="239" x2="1038" y2="239" stroke="#75908c" stroke-width="1.3" stroke-linecap="round"/>
-<line x1="1006" y1="247" x2="1042" y2="247" stroke="#75908c" stroke-width="1.3" stroke-linecap="round"/>
-<line x1="1016" y1="255" x2="1036" y2="255" stroke="#75908c" stroke-width="1.3" stroke-linecap="round"/>
-<text x="990" y="252" font-family="Georgia, 'Times New Roman', serif" font-style="italic" font-size="13.5" fill="#4c6d63" text-anchor="end">needs no reference, never waits</text>
 <g font-family="Georgia, 'Times New Roman', serif" font-style="italic" font-size="13.5" fill="#4c6d63">
 <text x="622" y="29" text-anchor="middle">genome.fa</text>
 <text x="841" y="29" text-anchor="middle">one check, just before first use</text>
+</g>
 </g>
 <g font-family="Georgia, 'Times New Roman', serif" fill="#26443a">
 <text x="96" y="150" font-size="67" letter-spacing="1">nf-checksum</text>
