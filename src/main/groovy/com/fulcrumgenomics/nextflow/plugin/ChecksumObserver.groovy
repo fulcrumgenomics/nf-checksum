@@ -102,7 +102,7 @@ class ChecksumObserver implements TraceObserverV2 {
     @Override
     void onTaskSubmit(TaskEvent event) {
         if (verifier != null) {
-            orAbort { verifier.submitted(event.handler.task) }
+            orAbort { verifier.submitted(event.handler) }
         }
     }
 

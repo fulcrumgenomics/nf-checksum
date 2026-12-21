@@ -1,6 +1,9 @@
 package com.fulcrumgenomics.nextflow.plugin
 
+import nextflow.Session
 import nextflow.file.FileHolder
+import nextflow.processor.TaskContext
+import nextflow.processor.TaskHandler
 import nextflow.processor.TaskId
 import nextflow.processor.TaskProcessor
 import nextflow.processor.TaskRun
@@ -27,6 +30,10 @@ class VerifierTest extends Specification {
         task
     }
 
+    private TaskHandler handler(TaskRun task) {
+        Mock(TaskHandler) { getTask() >> task }
+    }
+
     private Verifier verifier(Path genome) {
         final references = new References()
         references.add(genome, new Digest('md5', 'a' * 32), 'params.genome')
@@ -37,10 +44,64 @@ class VerifierTest extends Specification {
         given:
             final genome = Files.write(dir.resolve('genome.fa'), 'ACGT'.bytes)
         when:
-            verifier(genome).submitted(task(1, genome))
+            verifier(genome).submitted(handler(task(1, genome)))
         then:
             final e = thrown(ChecksumException)
             e.message == "Task 'ALIGN (1)' was submitted before its references were verified: genome.fa"
+    }
+
+    private TaskHandler check(int id, String computed, String seconds = '0.120') {
+        final task = Spy(TaskRun)
+        task.context = Mock(TaskContext) { get('id') >> id }
+        task.workDir = Files.createDirectories(dir.resolve("check${id}"))
+        task.workDir.resolve('digests.tsv').text = "0\t${computed}\nseconds\t${seconds}\n"
+        handler(task)
+    }
+
+    def 'after a mismatch no task is started, even one whose own reference is good'() {
+        given:
+            final good = Files.write(dir.resolve('good.fa'), 'ACGT'.bytes)
+            final bad = Files.write(dir.resolve('bad.fa'), 'TTTT'.bytes)
+            final references = new References()
+            references.add(good, new Digest('md5', 'a' * 32), 'params.good')
+            references.add(bad, new Digest('md5', 'a' * 32), 'params.bad')
+            final verifier = new Verifier(Mock(Session), Mock(ChecksumProcess), references)
+            final late = Mock(TaskHandler)
+            final launches = []
+            verifier.admit(task(1, good)) { launches << 'good' }
+            verifier.admit(task(2, bad)) { launches << 'bad' }
+        when:
+            verifier.completed(check(1, 'b' * 32))
+        then:
+            thrown(ChecksumException)
+        when:
+            verifier.completed(check(0, 'a' * 32))
+            verifier.admit(task(3, good)) { launches << 'late' }
+        then:
+            launches == []
+            references.all*.verified == [true, false]
+        when: 'a job that was being submitted is only now in the queue'
+            verifier.submitted(late)
+        then:
+            late.getTask() >> task(4, good)
+            1 * late.kill()
+    }
+
+    def 'the time of a check is what the job measured'() {
+        given:
+            final genome = Files.write(dir.resolve('genome.fa'), 'ACGT'.bytes)
+            final references = new References()
+            references.add(genome, new Digest('md5', 'a' * 32), 'params.genome')
+            final verifier = new Verifier(Mock(Session), Mock(ChecksumProcess), references)
+            verifier.admit(task(1, genome)) { }
+        when:
+            verifier.completed(check(0, 'a' * 32, seconds))
+        then:
+            references.all.first().elapsed.millis == millis
+        where:
+            seconds   || millis
+            '0.120'   || 120
+            '596,004' || 596004
     }
 
     def 'a task that was admitted or needs no reference is fine'() {
@@ -52,8 +113,8 @@ class VerifierTest extends Specification {
             final launches = []
         when:
             verifier.admit(admitted) { launches << 1 }
-            verifier.submitted(admitted)
-            verifier.submitted(task(2, other))
+            verifier.submitted(handler(admitted))
+            verifier.submitted(handler(task(2, other)))
         then:
             noExceptionThrown()
             launches == [1]

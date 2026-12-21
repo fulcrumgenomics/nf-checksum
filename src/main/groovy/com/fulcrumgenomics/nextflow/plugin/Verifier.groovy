@@ -30,6 +30,7 @@ class Verifier {
     private final List<List<Reference>> batches = Collections.synchronizedList(new ArrayList<List<Reference>>())
     private final List<HeldTask> held = []
     private final Set<TaskId> admitted = ConcurrentHashMap.newKeySet()
+    private volatile boolean stopped
 
     Verifier(Session session, ChecksumProcess process, References references) {
         this.session = session
@@ -37,7 +38,7 @@ class Verifier {
         this.references = references
     }
 
-    /** Launch the task now if its references are verified, or else as soon as they are. */
+    /** Launch the task now if its references are verified, or else as soon as they are, unless a check has failed. */
     void admit(TaskRun task, Runnable submit) {
         final Runnable launch = {
             admitted.add(task.id)
@@ -45,6 +46,9 @@ class Verifier {
         }
         final needed = ChecksumProcess.owns(task.processor) ? [] as Set<Reference> : references.usedBy(task.inputFiles)
         synchronized (this) {
+            if (stopped) {
+                return
+            }
             final unverified = needed.findAll { !it.verified }
             if (unverified) {
                 log.debug "Holding task '${task.lazyName()}' until ${unverified.size()} reference(s) are verified"
@@ -57,7 +61,12 @@ class Verifier {
     }
 
     /** Stop the run if a task that uses an unverified reference was submitted without being admitted. */
-    void submitted(TaskRun task) {
+    void submitted(TaskHandler handler) {
+        final task = handler.task
+        if (stopped) {
+            kill(handler)
+            return
+        }
         if (admitted.remove(task.id) || ChecksumProcess.owns(task.processor)) {
             return
         }
@@ -79,18 +88,20 @@ class Verifier {
         }
         final batch = batches[task.context.get('id') as int]
         if (task.failed) {
+            stopped = true
             batch.each { it.status = Status.FAILED }
             return
         }
-        final digests = ChecksumProcess.digests(task, batch.size())
-        final elapsed = Duration.of(Math.max(0, handler.completeTimeMillis - handler.submitTimeMillis))
+        final results = ChecksumProcess.results(task)
+        final elapsed = Duration.of((long) (results.seconds.replace(',', '.').toBigDecimal() * 1000))
         batch.eachWithIndex { Reference reference, int index ->
             reference.elapsed = elapsed
-            reference.computed = digests[index]
-            reference.status = digests[index] == reference.expected.hex ? Status.VERIFIED : Status.MISMATCHED
+            reference.computed = results[index.toString()]
+            reference.status = reference.computed == reference.expected.hex ? Status.VERIFIED : Status.MISMATCHED
         }
         final mismatched = batch.findAll { !it.verified }
         if (mismatched) {
+            stopped = true
             throw new ChecksumException(describe(mismatched))
         }
         log.debug "Verified ${Reference.describe(batch)}"
@@ -113,10 +124,28 @@ class Verifier {
             held.removeAll(ready)
         }
         try {
-            ready.each { it.launch.run() }
+            ready.each { task ->
+                if (!stopped) {
+                    task.launch.run()
+                }
+            }
         }
         catch (Throwable e) {
             session.abort(e)
+        }
+    }
+
+    /** Nextflow does not kill a job that was being submitted while the run was stopped. */
+    private void kill(TaskHandler handler) {
+        if (session.disableJobsCancellation) {
+            return
+        }
+        handler.task.aborted = true
+        try {
+            handler.kill()
+        }
+        catch (Exception e) {
+            log.debug "Could not kill task '${handler.task.lazyName()}': ${e.message}"
         }
     }
 

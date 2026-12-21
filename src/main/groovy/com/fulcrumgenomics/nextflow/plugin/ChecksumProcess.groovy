@@ -72,10 +72,9 @@ class ChecksumProcess {
         requests?.bind(PoisonPill.instance)
     }
 
-    /** The digest of each reference in the order submitted, or null for one that is missing from the output. */
-    static List<String> digests(TaskRun task, int size) {
-        final digests = task.workDir.resolve('digests.tsv').text.readLines().collectEntries { line -> line.tokenize('\t').with { [it[0], it[1]] } }
-        (0..<size).collect { index -> digests[index.toString()] as String }
+    /** The digest of each reference by its place in the job, and how long the job took to compute them as `seconds`. */
+    static Map<String, String> results(TaskRun task) {
+        task.workDir.resolve('digests.tsv').text.readLines().collectEntries { line -> line.tokenize('\t').with { [it[0], it[1]] } }
     }
 
     /** AWS Batch copies each S3 input to the disk of the job unless Fusion mounts it, so there it is worth streaming. */

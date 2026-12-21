@@ -57,7 +57,13 @@ class References {
         config.manifests.each { location ->
             final path = FileHelper.asPath(location).toAbsolutePath()
             final sums = SumsFile.read(path)
-            sums.entries.each { file, digest -> references.add(listed(path.parent, file), digest, path.toUriString()) }
+            final files = sums.entries.collectEntries { file, digest -> [listed(path.parent, file), digest] } as Map<Path, Digest>
+            final missing = files.keySet().toList().parallelStream().filter { Path file -> !Files.exists(file) }.toList()
+            if (missing) {
+                final more = missing.size() > 1 ? " (and ${missing.size() - 1} more)" : ''
+                throw new ChecksumException("The checksum file ${path.toUriString()} lists ${missing.first().toUriString()}, but there is no such file${more}")
+            }
+            files.each { file, digest -> references.add(file, digest, path.toUriString()) }
         }
         references
     }
@@ -102,7 +108,11 @@ class References {
             }
         }
         else {
-            add(path, located(source) { sums.forFileName(path.fileName.toString()) }, "${source} (${sums.name})")
+            final name = path.fileName.toString()
+            if (!sums.lists(name) && !Files.exists(path)) {
+                throw new ChecksumException("There is no such file or directory: ${path.toUriString()} (${source})")
+            }
+            add(path, located(source) { sums.forFileName(name) }, "${source} (${sums.name})")
         }
     }
 

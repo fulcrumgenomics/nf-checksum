@@ -30,15 +30,20 @@ process NF_CHECKSUM {
         done
     }
 
-    workers=()
-    for (( worker = 0; worker < ${task.cpus}; worker++ )); do
-        compute "\$worker" > "worker.\$worker" &
-        workers+=("\$!")
-    done
-    for worker in "\${workers[@]}"; do
-        wait "\$worker"
-    done
+    compute_all() {
+        local worker workers=()
+        for (( worker = 0; worker < ${task.cpus}; worker++ )); do
+            compute "\$worker" > "worker.\$worker" &
+            workers+=("\$!")
+        done
+        for worker in "\${workers[@]}"; do
+            wait "\$worker"
+        done
+    }
 
-    cat worker.* > digests.tsv
+    TIMEFORMAT=%R
+    { time compute_all 2>&3; } 3>&2 2> seconds
+
+    { cat worker.*; printf 'seconds\\t%s\\n' "\$(cat seconds)"; } > digests.tsv
     """
 }

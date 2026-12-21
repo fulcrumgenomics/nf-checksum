@@ -95,11 +95,37 @@ class ReferencesTest extends Specification {
 
     def 'manifests cover the files beside them'() {
         given:
+            touch('refs/bwa/genome.bwt')
             final sums = touch('refs/MD5SUMS', "${'c' * 32}  bwa/genome.bwt\n").toString()
         expect:
             load(manifests: manifests(sums)).all*.uri == ["${dir}/refs/bwa/genome.bwt".toString()]
         where:
             manifests << [{ it }, { [it] }]
+    }
+
+    def 'a manifest that lists a missing file is an error'() {
+        given:
+            touch('refs/genome.fa')
+            final sums = touch('refs/SHA256SUMS', "${A}  genome.fa\n${entries}").toString()
+        when:
+            load(manifests: sums)
+        then:
+            final e = thrown(ChecksumException)
+            e.message == "The checksum file ${dir}/refs/SHA256SUMS lists ${reason}".toString().replace('DIR', "${dir}")
+        where:
+            entries                                  || reason
+            "${B}  old/dbsnp.vcf\n"                  || 'DIR/refs/old/dbsnp.vcf, but there is no such file'
+            "${B}  old/dbsnp.vcf\n${B}  /old/x.fa\n" || 'DIR/refs/old/dbsnp.vcf, but there is no such file (and 1 more)'
+    }
+
+    def 'a parameter with a checksum file has to exist unless the file lists it'() {
+        given:
+            final sums = touch('SHA256SUMS', "${A}  info.txt\n").toString()
+        when:
+            load([params: [vep: sums]], [vep: "${dir}/vep".toString()])
+        then:
+            final e = thrown(ChecksumException)
+            e.message == "There is no such file or directory: ${dir}/vep (params.vep)"
     }
 
     def 'the schema gives checksums unless the config has its own'() {
@@ -201,6 +227,7 @@ class ReferencesTest extends Specification {
             }
             server.start()
             def root = "http://${server.address.hostString}:${server.address.port}"
+            ['/refs/genome.fa', '/other/dbsnp.vcf'].each { file -> server.createContext(file) { it.sendResponseHeaders(200, -1); it.close() } }
         when:
             def references = load(manifests: "${root}/refs/SHA256SUMS".toString())
         then:

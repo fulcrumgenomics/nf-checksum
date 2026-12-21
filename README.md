@@ -4,7 +4,7 @@
 
 [![CI](https://github.com/fulcrumgenomics/nf-checksum/actions/workflows/test.yml/badge.svg?branch=main)](https://github.com/fulcrumgenomics/nf-checksum/actions/workflows/test.yml?query=branch%3Amain)
 [![Nextflow](https://img.shields.io/badge/Nextflow%20DSL2-%E2%89%A526.10.0-blue.svg)](https://www.nextflow.io/)
-[![Java Versions](https://img.shields.io/badge/java-17_|_21-blue)](https://github.com/fulcrumgenomics/nf-checksum)
+[![Java Versions](https://img.shields.io/badge/java-17_–_26-blue)](https://github.com/fulcrumgenomics/nf-checksum)
 
 Verify the checksums of your reference data before any Nextflow task uses it.
 
@@ -76,11 +76,11 @@ Run it, and the genome is verified once before both samples are aligned:
 
 ```console
 ❯ nextflow run main.nf -ansi-log false
-[f8/baefa9] Submitted process > NF_CHECKSUM (genome.fa)
-[77/e369e4] Submitted process > ALIGN (2)
-[a0/159d02] Submitted process > ALIGN (1)
+[5b/cc5785] Submitted process > NF_CHECKSUM (genome.fa)
+[fb/2fb2d3] Submitted process > ALIGN (2)
+[84/fe1ddb] Submitted process > ALIGN (1)
 Reference checksums: 1 verified
-  ✔ genome.fa  sha256:88de5c0293a5  verified in 90ms
+  ✔ genome.fa  sha256:88de5c0293a5  verified in 7ms
 ```
 
 Now damage the genome, and nothing is aligned:
@@ -144,11 +144,11 @@ Then one option changes both:
 
 ```console
 ❯ nextflow run main.nf -profile patched -ansi-log false
-[97/129484] Submitted process > NF_CHECKSUM (patched.fa)
-[41/0e8f43] Submitted process > ALIGN (2)
-[d9/06d445] Submitted process > ALIGN (1)
+[37/9b8c83] Submitted process > NF_CHECKSUM (patched.fa)
+[c1/0b4d4f] Submitted process > ALIGN (1)
+[39/28309b] Submitted process > ALIGN (2)
 Reference checksums: 1 verified
-  ✔ patched.fa  sha256:b4c08b519ce2  verified in 114ms
+  ✔ patched.fa  sha256:b4c08b519ce2  verified in 8ms
 ```
 
 ## More Examples
@@ -209,6 +209,8 @@ process {
     }
 }
 ```
+
+If jobs wait a long time in your queue, set `executor = 'local'` there to run each check beside Nextflow.
 
 ## Configuration
 

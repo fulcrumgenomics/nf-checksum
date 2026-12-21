@@ -52,6 +52,10 @@ class SumsFile {
         new SumsFile(name, entries)
     }
 
+    boolean lists(String fileName) {
+        entries.keySet().any { it.tokenize('/').last() == fileName }
+    }
+
     /** The digest of the one entry with this file name, in any directory. */
     Digest forFileName(String fileName) {
         final digests = entries.findAll { file, digest -> file.tokenize('/').last() == fileName }.values().unique(false)
