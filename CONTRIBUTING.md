@@ -21,6 +21,13 @@ Set `NXF_VER` to test with another version:
 NXF_VER=26.10.3 make test
 ```
 
+Set `TEST_JAVA` to run the tests and their pipelines on another Java that you have installed.
+Gradle itself still needs Java 17:
+
+```bash
+TEST_JAVA=25 make test
+```
+
 ## Testing on AWS Batch
 
 Execute the following to test the plugin with real jobs on AWS Batch and real references in S3:

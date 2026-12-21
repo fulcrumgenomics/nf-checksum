@@ -12,11 +12,15 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        JAVA_VERSION: [17, 21]
+        JAVA_VERSION: [17, 21, 25, 26]
         NXF_VER: ['26.10.0', '26.10.3']
+        exclude:
+          - JAVA_VERSION: 26  # Nextflow 26.10.0 supports Java 17 to 25
+            NXF_VER: '26.10.0'
 
     env:
       NXF_VER: ${{ matrix.NXF_VER }}
+      TEST_JAVA: ${{ matrix.JAVA_VERSION }}
 
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0  # v7.0.0

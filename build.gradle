@@ -25,17 +25,23 @@ nextflowPlugin {
     ]
 }
 
+def testJava = System.getenv('TEST_JAVA') ?: '17'
 def pluginsDir = layout.buildDirectory.dir('test-plugins')
 
 tasks.register('stagePlugin', Sync) {
-    from zipTree(tasks.named('packagePlugin').flatMap { it.archiveFile })
-    into pluginsDir.map { it.dir("nf-checksum-${version}") }
+    into pluginsDir
+    into("nf-checksum-${version}") {
+        from zipTree(tasks.named('packagePlugin').flatMap { it.archiveFile })
+    }
 }
 
 test {
     useJUnitPlatform()
     dependsOn 'stagePlugin'
+    javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(testJava) }
+    jvmArgs '--add-opens=java.base/sun.net.www.protocol.http=ALL-UNNAMED', '--add-opens=java.base/sun.net.www.protocol.https=ALL-UNNAMED', '--add-opens=java.base/sun.net.www.protocol.ftp=ALL-UNNAMED'
     systemProperty 'checksum.pluginsDir', pluginsDir.get().asFile.path
     systemProperty 'checksum.version', version
+    systemProperty 'checksum.testJava', testJava
     inputs.property 'nextflowVersion', System.getenv('NXF_VER') ?: ''
 }

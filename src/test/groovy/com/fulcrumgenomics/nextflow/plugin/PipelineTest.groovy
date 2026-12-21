@@ -74,6 +74,7 @@ class PipelineTest extends Specification {
         final builder = new ProcessBuilder(['nextflow', 'run', script.toString()] + args*.toString()).directory(dir.toFile()).redirectErrorStream(true)
         builder.environment().putAll([
             NXF_VER: System.getenv('NXF_VER') ?: '26.10.0',
+            NXF_JAVA_HOME: System.getProperty('java.home'),
             NXF_ANSI_LOG: 'false',
             NXF_OFFLINE: 'true',
             NXF_DISABLE_CHECK_LATEST: 'true',
@@ -99,6 +100,15 @@ class PipelineTest extends Specification {
     private List<Map<String, String>> report() {
         final rows = dir.resolve('checksums.tsv').readLines()*.split('\t', -1)
         rows.drop(1).collect { row -> [rows.first().toList(), row.toList()].transpose().collectEntries() }
+    }
+
+    def 'the tests and Nextflow both run on the chosen Java'() {
+        when:
+            final result = run('checksum.enabled = false', ['--genome', write('genome.fa', 'ACGT')])
+        then:
+            result.exit == 0
+            Runtime.version().feature().toString() == System.getProperty('checksum.testJava')
+            dir.resolve('.nextflow.log').text.contains(" ${System.getProperty('java.vm.version')}\n")
     }
 
     def 'a reference is checked once, holds only the tasks that need it, and is skipped when no task needs it'() {
