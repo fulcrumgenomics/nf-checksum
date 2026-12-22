@@ -18,7 +18,7 @@ NXF_VER=26.10.0 nextflow info
 Set `NXF_VER` to test with another version:
 
 ```bash
-NXF_VER=26.10.3 make test
+NXF_VER=26.10.9 make test
 ```
 
 Set `TEST_JAVA` to run the tests and their pipelines on another Java that you have installed.
