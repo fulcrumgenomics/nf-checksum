@@ -178,17 +178,11 @@ class References {
     private Map<String, Set<Object>> unlisted(ParameterSchema schema, ChecksumConfig config) {
         final given = schema.checksums.keySet() + config.params.keySet()
         final values = new LinkedHashMap<String, Set<Object>>()
-        schema.paths.findAll { !isBelow(it.name, given) }.each { declared ->
+        schema.paths.findAll { !it.groups.any { group -> group in given } }.each { declared ->
             final all = declared.value instanceof Collection ? (Collection) declared.value : [declared.value]
             values.computeIfAbsent(declared.name) { new LinkedHashSet<Object>() }.addAll(all.findAll { it && !isCovered(it) })
         }
         values.findAll { name, missing -> missing }
-    }
-
-    /** Whether one of these is the parameter, or a group that it is in. */
-    private static boolean isBelow(String name, Set<String> names) {
-        final parts = name.tokenize('.')
-        (1..parts.size()).any { int size -> parts.take(size).join('.') in names }
     }
 
     /** Whether a value is a covered path, which never needs the file system of a remote one that no covered path is on. */

@@ -19,12 +19,14 @@ class ParameterSchema {
     @Immutable(knownImmutableClasses = [Object, Map])
     static class Declaration {
         String name
+        List<String> groups
         Map definition
         Object value
         boolean inList
     }
 
     private static final List<String> PATH_FORMATS = ['file-path', 'directory-path', 'path', 'file-path-pattern']
+    private static final List<String> ITEMS = ['items', 'prefixItems', 'additionalItems', 'unevaluatedItems', 'contains']
 
     private final Map root
     private final Path projectDir
@@ -96,20 +98,22 @@ class ParameterSchema {
     }
 
     @CompileDynamic
-    private void visit(Object schema, Object value, String name = '', boolean inList = false, List<List> above = []) {
+    private void visit(Object schema, Object value, List<String> groups = [], boolean inList = false, List<List> above = []) {
+        final name = groups ? groups.last() : ''
         final fresh = parts(schema).findAll { part -> !above.any { it[0].is(part) && (value == null || it[1].is(value)) } }
         final below = above + fresh.collect { [it, value] }
         fresh.each { part ->
             if (name) {
-                declarations << new Declaration(name, part, value, inList)
+                declarations << new Declaration(name, groups, part, value, inList)
             }
             members(part, value).each { key, definition ->
-                visit(definition, value instanceof Map && value.containsKey(key) ? value.get(key) : null, name ? "${name}.${key}" : key, inList, below)
+                visit(definition, value instanceof Map && value.containsKey(key) ? value.get(key) : null, groups + [name ? "${name}.${key}".toString() : key], inList, below)
             }
-            if ([part.items, part.prefixItems, part.contains].any { it != null }) {
+            final items = ITEMS.collect { part.get(it) }.findAll { it != null }
+            if (items) {
                 final elements = value instanceof Collection ? value : [value]
                 elements.eachWithIndex { element, index ->
-                    [part.items, part.prefixItems, part.contains].each { items -> visit(items instanceof List ? items[index] : items, element, name, true, below) }
+                    items.each { visit(it instanceof List ? it[index] : it, element, groups, true, below) }
                 }
             }
         }
@@ -161,7 +165,7 @@ class ParameterSchema {
     private void reach(Object schema, Set<Object> reached) {
         parts(schema).findAll { reached.add(it) }.each { part ->
             final named = [part.properties, part.patternProperties].findAll { it instanceof Map }*.values().sum([])
-            [*named, part.additionalProperties, part.unevaluatedProperties, part.items, part.prefixItems, part.contains].flatten().each { reach(it, reached) }
+            [*named, part.additionalProperties, part.unevaluatedProperties, *ITEMS.collect { part.get(it) }].flatten().each { reach(it, reached) }
         }
     }
 
@@ -191,7 +195,13 @@ class ParameterSchema {
         if (reference != '#' && !reference.startsWith('#/')) {
             return null
         }
-        final pointer = URLDecoder.decode(reference.substring(1).replace('+', '%2B'), 'UTF-8')
+        final String pointer
+        try {
+            pointer = URLDecoder.decode(reference.substring(1).replace('+', '%2B'), 'UTF-8')
+        }
+        catch (IllegalArgumentException e) {
+            return null
+        }
         pointer.tokenize('/').inject((Object) root) { Object node, String token ->
             final key = token.replace('~1', '/').replace('~0', '~')
             node instanceof Map ? node.get(key) : node instanceof List && key.isInteger() ? ((List) node)[key as int] : null

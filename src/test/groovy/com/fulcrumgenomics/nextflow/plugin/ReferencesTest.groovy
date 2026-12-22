@@ -278,7 +278,7 @@ class ReferencesTest extends Specification {
     def 'a name with dots in it is found, whether its checksum is in the schema or the config'() {
         given:
             touch('nextflow_schema.json', '{"properties": {"genomes": {"additionalProperties": {"properties": {"fasta": {"format": "path"' + inSchema + '}}}}}}')
-            final genomes = ['GRCh38': [bed: '/r/38.bed'], 'GRCh38.p14': [fasta: '/r/p14.fa'], 'a.b': [[fasta: '/r/x.fa'], [fasta: '/r/y.fa']]]
+            final genomes = ['GRCh38': [bed: '/r/38.bed'], 'GRCh38.p14': [fasta: '/r/p14.fa'], 'a.b': [[fasta: '/r/x.fa'], [fasta: '/r/y.fa']], 'c.d': '/r/cd.fa']
         expect:
             load([params: params], [genomes: genomes]).all.findAll { it.uri }.collectEntries { [it.uri, it.expected?.hex] } == found
         where:
@@ -287,6 +287,35 @@ class ReferencesTest extends Specification {
             ''                           | ['genomes.GRCh38.p14.fasta': A]                   || ['/r/p14.fa': A]
             ', "checksum": false'        | [genomes: ['GRCh38.p14': [fasta: A]]]             || ['/r/p14.fa': A, '/r/x.fa': null, '/r/y.fa': null]
             ''                           | [genomes: ['a.b': [fasta: false]]]                || ['/r/x.fa': null, '/r/y.fa': null]
+            ''                           | [genomes: ['c.d': A]]                             || ['/r/cd.fa': A]
+    }
+
+    def 'a setting for one group says nothing about another whose name only starts the same'() {
+        given:
+            touch('nextflow_schema.json', '{"properties": {"genomes": {"additionalProperties": {"properties": {"fasta": {"format": "path"}}}}}}')
+            final genomes = [GRCh38: [fasta: '/r/38.fa'], 'GRCh38.p14': [fasta: '/r/p14.fa']]
+        when:
+            load([unlisted: 'error', params: [genomes: [GRCh38: false]]], [genomes: genomes])
+        then:
+            final e = thrown(ChecksumException)
+            e.message.contains('  params.genomes.GRCh38.p14.fasta: /r/p14.fa\n')
+            !e.message.contains('/r/38.fa')
+        when:
+            load([unlisted: 'error', params: [genomes: false]], [genomes: genomes])
+        then:
+            noExceptionThrown()
+    }
+
+    def 'a reference in the schema that is no valid address cannot be read, which only matters to a strict run'() {
+        given:
+            touch('nextflow_schema.json', '{"allOf": [{"$ref": "#/$defs/100%"}], "properties": {"genome": {"checksum": "' + A + '"}}}')
+        expect:
+            load([:], [genome: '/r/genome.fa']).all*.expected*.hex == [A]
+        when:
+            load([unlisted: 'error'], [genome: '/r/genome.fa'])
+        then:
+            final e = thrown(ChecksumException)
+            e.message.contains("it refers to '#/\$defs/100%', which cannot be read here")
     }
 
     def 'a group of parameters is never ignored because the schema does not combine it'() {
@@ -300,6 +329,8 @@ class ReferencesTest extends Specification {
             '{"$defs": {"g": GROUP}, "if": {"$ref": "#/$defs/g"}}'                                                         || 'params.genome'      | A
             '{"$defs": {"g": GROUP}, "not": {"$ref": "#/$defs/g"}}'                                                        || 'params.genome'      | A
             '{"$defs": {"a": {"$ref": "#/$defs/b"}, "b": {"allOf": [{"$ref": "#/$defs/a"}, GROUP]}}}'                       || 'params.genome'      | A
+            '{"if": GROUP}'                                                                                                || 'params.genome'      | A
+            '{"$defs": {"g": GROUP, "h": {"properties": {"refs": {"$ref": "#/$defs/g"}}}}}'                                || 'params.refs.genome' | null
             '{"dependencies": {"refs": GROUP}}'                                                                            || 'params.genome'      | A
             '{"$defs": {"g": GROUP}, "properties": {"refs": {"$ref": "#/$defs/g"}}}'                                       || 'params.refs.genome' | null
     }
@@ -608,6 +639,8 @@ class ReferencesTest extends Specification {
             '{"properties": {"genome": {"type": "array", "items": {PATH}}}}'                                          || '  params.genome: /r/genome.fa'
             '{"properties": {"refs": {"unevaluatedProperties": {PATH}}}}'                                             || '  params.refs.bed: /r/a.bed'
             '{"properties": {"sets": {"contains": {"properties": {"fasta": {PATH}}}}}}'                               || '  params.sets.fasta: /r/x.fa, /r/y.fa'
+            '{"properties": {"sets": {"additionalItems": {"properties": {"fasta": {PATH}}}}}}'                        || '  params.sets.fasta: /r/x.fa, /r/y.fa'
+            '{"properties": {"sets": {"unevaluatedItems": {"properties": {"fasta": {PATH}}}}}}'                       || '  params.sets.fasta: /r/x.fa, /r/y.fa'
             '{"properties": {"genome": {PATH, "schema": "assets/schema_input.json"}}}'                                || null
             '{"$defs": {"f": {PATH}}, "properties": {"genome": {"$ref": "#/$defs/f"}}}'                               || '  params.genome: /r/genome.fa'
             '{"allOf": [{"properties": {"genome": {PATH}}}]}'                                                         || '  params.genome: /r/genome.fa'
