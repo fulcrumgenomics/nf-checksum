@@ -428,6 +428,8 @@ class PipelineTest extends Specification {
             "params = '${'0' * 64}'"                  || 'The setting checksum.params must be a map'
             "params { genome = null }"                || "The checksum for the parameter 'genome' is not set"
             "enabled = 'maybe'"                       || 'The setting checksum.enabled must be true or false'
+            "unlisted = 'maybe'"                      || "The setting checksum.unlisted must be 'warn', 'error' or false"
+            "unlisted = 'error'"                      || 'The setting checksum.unlisted needs a parameter schema'
     }
 
     def 'nothing is checked in a stub run or when disabled'() {
@@ -442,6 +444,87 @@ class PipelineTest extends Specification {
             enabled | args
             true    | ['-stub-run']
             false   | []
+    }
+
+    private Path projectWithSchema() {
+        write('project/nextflow_schema.json', '{"$defs": {"refs": {"properties": {"genome": {"format": "file-path"}, "annotations": {"format": "directory-path"}, "other": {"format": "path"}, "absent": {"format": "path"}}}}}')
+        Files.copy(RESOURCES.resolve('pipeline/main.nf'), dir.resolve('project/main.nf'))
+    }
+
+    def 'a path parameter without a checksum stops the run before any task'() {
+        given:
+            final genome = write('genome.fa', 'ACGT')
+            write('refs/vep/116/info.txt', 'info')
+        when:
+            final result = run("checksum { unlisted = 'error'; params { genome = '${digest(genome)}' } }", ['--genome', "${genome}", '--annotations', "${dir}/refs/vep"] + args, [:], projectWithSchema())
+        then:
+            result.exit != 0
+            !result.hung
+            result.tasks.empty
+            !result.output.contains('Submitted process')
+            result.output.contains("ERROR ~ Path parameters without a checksum, so their files may be used without a check:\n  params.annotations: ${dir}/refs/vep\nGive each its checksum in checksum.params, or false to skip the check\n")
+            !result.output.contains('params.genome')
+        where:
+            args << [[], ['-preview']]
+    }
+
+    def 'a path parameter without a checksum is one warning in a run that goes on'() {
+        given:
+            final genome = write('genome.fa', 'ACGT')
+            write('refs/vep/116/info.txt', 'info')
+        when:
+            final result = run("checksum.params.genome = '${digest(genome)}'", ['--genome', "${genome}", '--annotations', "${dir}/refs/vep", '--other', 's3://bucket/other.fa'], [:], projectWithSchema())
+        then:
+            result.exit == 0
+            result.output.count('No checksum for') == 1
+            !result.output.contains('undefined parameter')
+            result.output.contains('WARN: No checksum for these path parameters: annotations, other\n')
+            !result.output.contains('nf-amazon')
+            result.output.contains('Reference checksums: 1 verified')
+            result.count('ANNOTATE') == 2
+    }
+
+    def 'a path parameter without a checksum is not reported when that is off, in a stub run or when disabled'() {
+        when:
+            final result = run("checksum { ${settings} }", ['--genome', "${write('genome.fa', 'ACGT')}"] + args, [:], projectWithSchema())
+        then:
+            result.exit == 0
+            result.count('CALL') == 2
+            !result.output.contains('o checksum for') && !result.output.contains('without a checksum')
+        where:
+            settings                              | args
+            'unlisted = false'                    | []
+            ''                                    | ['-stub-run']
+            "unlisted = 'error'"                  | ['-stub-run']
+            "enabled = false; unlisted = 'error'" | []
+    }
+
+    def 'a parameter with a typed channel or value is read as the path it was given'() {
+        given:
+            final genome = write('genome.fa', 'ACGT')
+            final samples = write('samples.csv', 'id\ns1\n')
+            write('nextflow_schema.json', '{"properties": {"input": {"format": "file-path"}, "genome": {"format": "file-path"}}}')
+            final script = write('typed.nf', '''
+                nextflow.enable.types = true
+                record Sample { id: String }
+                params {
+                    input: Channel<Sample>
+                    genome: Value<Path>
+                }
+                process USE {
+                    input:
+                    genome: Path
+                    script:
+                    "cat ${genome}"
+                }
+                workflow { USE(params.genome) }
+            '''.stripIndent())
+        when:
+            final result = run("checksum { unlisted = 'warn'; params { genome = '${digest(genome)}' } }", ['--input', "${samples}", '--genome', "${genome}"], [:], script)
+        then:
+            result.exit == 0
+            result.output.contains('WARN: No checksum for these path parameters: input\n')
+            result.output.contains('Reference checksums: 1 verified')
     }
 
     def 'a process with typed inputs is held too'() {

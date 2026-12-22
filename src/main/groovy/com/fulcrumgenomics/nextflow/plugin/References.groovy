@@ -1,6 +1,7 @@
 package com.fulcrumgenomics.nextflow.plugin
 
 import groovy.transform.CompileStatic
+import groovy.util.logging.Slf4j
 import nextflow.file.FileHelper
 import nextflow.file.FileHolder
 import nextflow.file.FilePatternSplitter
@@ -11,12 +12,14 @@ import java.nio.file.Files
 import java.nio.file.Path
 
 /** Every file with an expected digest, found by its own path or by the path of any directory above it. */
+@Slf4j(category = 'nextflow.checksum')
 @CompileStatic
 class References {
 
     private final Map<String, Reference> byKey = new LinkedHashMap<>()
     private final Map<String, Set<Reference>> byLocation = new HashMap<>()
     private final Map<String, String> settings = new HashMap<>()
+    private final Set<String> covered = new HashSet<>()
     final List<String> warnings = []
 
     /** Collect the references from the config and the schema, where the config wins for a parameter that is in both. */
@@ -102,6 +105,7 @@ class References {
         }
         final sums = located(source) { SumsFile.read(pathOf(spec)) }
         if (Files.isDirectory(path)) {
+            covered.addAll(locations(path))
             sums.entries.each { file, digest ->
                 final entry = listed(path, file)
                 if (!canonical(entry).startsWith("${canonical(path)}/")) {
@@ -121,6 +125,7 @@ class References {
 
     void add(Path given, Digest expected, String source) {
         final path = unambiguous(given, source)
+        covered.addAll(source.startsWith('params.') ? locations(path) : locations(path).collectMany { location -> lineage(location) })
         final key = "${canonical(path)} ${expected.algorithm}".toString()
         final existing = byKey[key]
         if (existing != null) {
@@ -137,10 +142,80 @@ class References {
     }
 
     private void skip(Object value, String source) {
-        if (value instanceof Path || value instanceof CharSequence) {
-            final reference = new Reference(pathOf(value), null, source, Reference.Status.SKIPPED)
-            byKey["${reference.uri} skipped by ${source}".toString()] = reference
+        if (value instanceof Collection) {
+            value.findAll().each { skip(it, source) }
+            return
         }
+        final isText = value instanceof CharSequence
+        final path = value instanceof Path || (isText && !isRemote(value)) ? pathOf(value) : null
+        final reference = path == null ? new Reference(isText ? value.toString() : '', source, Reference.Status.SKIPPED) : new Reference(path, null, source, Reference.Status.SKIPPED)
+        byKey["${reference.uri} skipped by ${source}".toString()] = reference
+        if (source == 'files') {
+            covered.addAll(path == null ? [withoutEndSlash(reference.uri)] : locations(path))
+        }
+    }
+
+    /** Warn or fail, as the config asks, about the path parameters in the schema that have a value but no checksum. */
+    void reportUnlisted(ChecksumConfig config, Map params, Path projectDir) {
+        final isError = config.unlisted == 'error'
+        final schema = config.unlisted == 'false' ? null : ParameterSchema.read(config, params, projectDir)
+        if (isError && schema == null) {
+            throw new ChecksumException("The setting checksum.unlisted needs a parameter schema, but ${config.schema == false ? 'checksum.schema is false' : "there is none at ${projectDir?.toUriString()}/${config.schema}"}")
+        }
+        if (isError && schema.unread) {
+            throw new ChecksumException("The setting checksum.unlisted needs the whole parameter schema, but it refers to '${schema.unread.first()}', which cannot be read here")
+        }
+        final unlisted = schema == null ? [:] : unlisted(schema, config)
+        if (unlisted && isError) {
+            final lines = unlisted.collect { name, values -> "  params.${name}: ${values.collect { it instanceof Path ? it.toUriString() : it }.join(', ')}" }
+            throw new ChecksumException("Path parameters without a checksum, so their files may be used without a check:\n${lines.join('\n')}\nGive each its checksum in checksum.params, or false to skip the check")
+        }
+        if (unlisted) {
+            log.warn "No checksum for these path parameters: ${unlisted.keySet().join(', ')}"
+        }
+    }
+
+    private Map<String, Set<Object>> unlisted(ParameterSchema schema, ChecksumConfig config) {
+        final given = schema.checksums.keySet() + config.params.keySet()
+        final values = new LinkedHashMap<String, Set<Object>>()
+        schema.paths.findAll { !isBelow(it.name, given) }.each { declared ->
+            final all = declared.value instanceof Collection ? (Collection) declared.value : [declared.value]
+            values.computeIfAbsent(declared.name) { new LinkedHashSet<Object>() }.addAll(all.findAll { it && !isCovered(it) })
+        }
+        values.findAll { name, missing -> missing }
+    }
+
+    /** Whether one of these is the parameter, or a group that it is in. */
+    private static boolean isBelow(String name, Set<String> names) {
+        final parts = name.tokenize('.')
+        (1..parts.size()).any { int size -> parts.take(size).join('.') in names }
+    }
+
+    /** Whether a value is a covered path, which never needs the file system of a remote one that no covered path is on. */
+    private boolean isCovered(Object value) {
+        if (isRemote(value)) {
+            if (withoutEndSlash(value.toString()) in covered) {
+                return true
+            }
+            if (!covered.any { it.startsWith("${FileHelper.getUrlProtocol(value.toString())}://") }) {
+                return false
+            }
+        }
+        try {
+            locations(unambiguous(pathOf(value), 'checksum.unlisted')).any { it in covered }
+        }
+        catch (Exception e) {
+            log.debug("Could not read a parameter as a path: ${value}", e)
+            false
+        }
+    }
+
+    private static boolean isRemote(Object value) {
+        !(FileHelper.getUrlProtocol(value.toString()) in [null, 'file'])
+    }
+
+    private static String withoutEndSlash(String uri) {
+        uri.replaceAll('/+$', '')
     }
 
     /** The file that an entry of a checksum file stands for, where a remote path cannot resolve its own dots. */
@@ -173,7 +248,7 @@ class References {
     }
 
     private static String canonical(Path path) {
-        path.fileSystem == FileSystems.default ? path.toAbsolutePath().normalize().toString() : path.toUriString().replaceAll('/+$', '')
+        path.fileSystem == FileSystems.default ? path.toAbsolutePath().normalize().toString() : withoutEndSlash(path.toUriString())
     }
 
     /** The command line option that holds the checksum when there is exactly one, or else the config setting. */
@@ -228,6 +303,10 @@ class References {
     private static Object paramValue(Map params, String name, Set<String> declared) {
         Object value = params
         for (String key : name.tokenize('.')) {
+            if (value instanceof Collection) {
+                value = ((Collection) value).findResults { it instanceof Map ? it.get(key) : null }
+                continue
+            }
             if (!(value instanceof Map) || !((Map) value).containsKey(key)) {
                 if (name in declared) {
                     return null
