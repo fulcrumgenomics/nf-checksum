@@ -214,6 +214,21 @@ checksum.params.targets = false
 
 Set `checksum.unlisted` to `false` to turn this off, or to `'error'` to stop the run instead.
 
+#### Container Images
+
+An Apptainer or Singularity image file can be checked like any other reference:
+
+```nextflow
+params.image = '/shared/images/tools.sif'
+checksum.params.image = 'sha256:3a6eb0790f39ac87c94f3856b2dd2c5d110e6811602261a9a923d3bb23adc8b7'
+process.container = params.image
+```
+
+Every task that runs in the image waits for its check.
+The check runs in that image too, unless `NF_CHECKSUM` has [a container of its own](#containers-and-cpus).
+
+For an image from a registry, give its digest in its name instead, as in `ubuntu@sha256:<digest>`.
+
 #### Proof of Each Check
 
 Write a table with the expected and computed checksum of every reference beside your results:

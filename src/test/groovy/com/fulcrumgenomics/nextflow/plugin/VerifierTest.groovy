@@ -21,10 +21,16 @@ class VerifierTest extends Specification {
     Path dir
 
     private TaskRun task(int id, Path... inputs) {
+        taskIn(null, id, inputs)
+    }
+
+    private TaskRun taskIn(String image, int id, Path... inputs) {
         final processor = Mock(TaskProcessor) { getName() >> 'ALIGN' }
         final files = inputs.collect { new FileHolder(it) }
         final task = Spy(TaskRun) {
             getInputFiles() >> files
+            getContainer() >> image
+            isContainerEnabled() >> (image != null)
             lazyName() >> 'ALIGN (1)'
         }
         task.id = TaskId.of(id)
@@ -252,6 +258,37 @@ class VerifierTest extends Specification {
             seconds   || millis
             '0.120'   || 120
             '596,004' || 596004
+    }
+
+    def 'a task needs the image file that it runs in'() {
+        given:
+            final file = Files.write(dir.resolve('the tools (1).sif'), 'image'.bytes)
+            final references = new References()
+            references.add(file, new Digest('md5', 'a' * 32), 'params.image')
+            final verifier = new Verifier(Mock(Session), Mock(ChecksumProcess) { getMaxJobs() >> 4 }, references)
+            final launches = []
+        when:
+            verifier.admit(taskIn(image.replace('DIR', dir.toString()), 1)) { launches << 1 }
+        then:
+            launches == (held ? [] : [1])
+            references.all*.status*.name() == [held ? 'CHECKING' : 'NOT_USED']
+        where:
+            image                           || held
+            'DIR/the\\ tools\\ \\(1\\).sif' || true
+            'DIR/other.sif'                 || false
+            'docker://ubuntu:24.04'         || false
+            'ubuntu:24.04'                  || false
+    }
+
+    def 'an image file that only cached tasks used is reported as such'() {
+        given:
+            final image = Files.write(dir.resolve('tools.sif'), 'image'.bytes)
+            final references = new References()
+            references.add(image, new Digest('md5', 'a' * 32), 'params.image')
+        when:
+            new Verifier(null, null, references).cached(taskIn(image.toString(), 1))
+        then:
+            references.all*.status*.name() == ['CACHED']
     }
 
     def 'a task that was admitted or needs no reference is fine'() {

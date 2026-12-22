@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+# Runs the command on this computer, but only if the image file exists.
+while [ "$1" != /bin/bash ] && [ $# -gt 1 ]; do image=$1; shift; done
+[ -f "${image}" ] || { echo "no image file: ${image}" >&2; exit 255; }
+export NXF_TASK_WORKDIR="${APPTAINERENV_NXF_TASK_WORKDIR:-${NXF_TASK_WORKDIR}}"
+exec "$@"

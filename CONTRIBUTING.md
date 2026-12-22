@@ -63,7 +63,7 @@ make install
 
 1. `ChecksumObserver` follows the run. It loads the expected checksums before the first task and writes the summary when the run ends.
 2. `ChecksumLaunchGate` is a Nextflow `TaskCacheStrategy`, the extension point that decides whether each task is resumed or launched. It leaves that decision to the default strategy, but passes each launch to the `Verifier`.
-3. `Verifier` compares the inputs of the task with the expected files. It launches the task at once, or holds it and requests a check.
+3. `Verifier` compares the inputs of the task, and the image file that it runs in, with the expected files. It launches the task at once, or holds it and requests a check.
 4. `ChecksumProcess` adds the process in `src/main/resources/nf-checksum/main.nf` to the run at the first request.
 5. The class `ChecksumFunctions` has the function `expectedChecksum`, which a pipeline can call before the check starts, but not from a task, which has its own path for each file. The checksums are read again for each call until the script has run, and once more for the check. The run stops if an earlier answer is no longer true by then.
 
@@ -77,7 +77,8 @@ Such a job only uses references that were verified.
 
 ## What Is Not Checked
 
-- References that a task takes as a string, or that a channel operator reads. Only `path` inputs are seen.
+- References that a task takes as a string, or that a channel operator reads. Only `path` inputs and the image file of a task are seen.
+- An image that a task takes from a registry.
 - The copy of a reference that an executor makes for each task. The check reads the reference itself.
 - References that only cached tasks used, since those tasks do not run again.
 - Files in a directory that its checksum file does not list.

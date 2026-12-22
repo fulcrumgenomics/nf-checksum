@@ -7,12 +7,14 @@ import groovy.transform.TupleConstructor
 import groovy.util.logging.Slf4j
 import nextflow.Session
 import nextflow.executor.local.LocalTaskHandler
+import nextflow.file.FileHolder
 import nextflow.processor.ErrorStrategy
 import nextflow.processor.TaskHandler
 import nextflow.processor.TaskId
 import nextflow.processor.TaskRun
 import nextflow.util.Duration
 
+import java.nio.file.Path
 import java.util.concurrent.ConcurrentHashMap
 
 /** Holds back each task that needs a reference until that reference is verified, and checks each reference once. */
@@ -50,7 +52,7 @@ class Verifier {
             admitted.add(task.id)
             submit.run()
         }
-        final used = ChecksumProcess.owns(task.processor) ? [] as Set<Reference> : references.usedBy(task.inputFiles)
+        final used = ChecksumProcess.owns(task.processor) ? [] as Set<Reference> : usedBy(task)
         synchronized (this) {
             if (stopped) {
                 return
@@ -76,7 +78,7 @@ class Verifier {
         if (admitted.remove(task.id) || ChecksumProcess.owns(task.processor)) {
             return
         }
-        final unverified = references.usedBy(task.inputFiles).findAll { !it.verified }
+        final unverified = usedBy(task).findAll { !it.verified }
         if (unverified) {
             throw new ChecksumException("Task '${task.lazyName()}' was submitted before its references were verified: ${unverified*.name.join(', ')}")
         }
@@ -84,7 +86,7 @@ class Verifier {
 
     /** A cached task does not run again, so it neither waits for a check nor starts one. */
     synchronized void cached(TaskRun task) {
-        references.usedBy(task.inputFiles).findAll { it.status == Status.NOT_USED }.each { it.status = Status.CACHED }
+        usedBy(task).findAll { it.status == Status.NOT_USED }.each { it.status = Status.CACHED }
     }
 
     void completed(TaskHandler handler) {
@@ -120,6 +122,18 @@ class Verifier {
             submitJobs()
         }
         release()
+    }
+
+    /** The references among the inputs of a task, and the image file that it runs in, which Nextflow does not list as an input. */
+    private Set<Reference> usedBy(TaskRun task) {
+        final image = imageFile(task)
+        references.usedBy(image == null ? task.inputFiles : task.inputFiles + new FileHolder(image))
+    }
+
+    /** The image file of a task, whose path Nextflow has escaped for the shell, or null for an image with a name. */
+    private static Path imageFile(TaskRun task) {
+        final image = task.containerEnabled ? task.container : null
+        image?.startsWith('/') ? Path.of(image.replaceAll(/\\(.)/, '$1')) : null
     }
 
     /** The files that one task needs from one checksum file are always checked by the same job. */

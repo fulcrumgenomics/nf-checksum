@@ -328,6 +328,33 @@ class PipelineTest extends Specification {
             dir.resolve('.nextflow.log').text.contains('submitted process NF_CHECKSUM (genome.fa) > jobId')
     }
 
+    def 'every task waits for the check of the image file that it runs in'() {
+        given:
+            final genome = write('genome.fa', 'ACGT')
+            final image = write('images/the tools.sif', 'image')
+        when:
+            final result = run("""
+                params.image = '${image}'
+                checksum.params.image = 'sha256:${good ? digest(image) : '0' * 64}'
+                process.container = params.image
+                apptainer.enabled = ${enabled}
+            """, ['--genome', "${genome}"], [PATH: "${RESOURCES}/apptainer:${System.getenv('PATH')}".toString()])
+        then:
+            (result.exit == 0) == succeeds
+            result.names('NF_CHECKSUM') == checks
+            result.count('TRIM') == (succeeds ? 2 : 0)
+            result.count('CALL') == (succeeds ? 2 : 0)
+            result.output.contains('Reference checksum mismatch') == !succeeds
+            checks.empty || result.tasks.findAll { !it.first().startsWith('NF_CHECKSUM') }.every {
+                (it[2] as long) >= (result.tasks.find { it.first().startsWith('NF_CHECKSUM') }.last() as long)
+            }
+        where:
+            good  | enabled || succeeds | checks
+            true  | true    || true     | ['NF_CHECKSUM (the tools.sif)']
+            false | true    || false    | ['NF_CHECKSUM (the tools.sif)']
+            false | false   || true     | []
+    }
+
     def 'a checksum file covers the files of a directory in one job'() {
         given:
             final genome = write('genome.fa', 'ACGT')
