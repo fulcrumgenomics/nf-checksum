@@ -511,7 +511,7 @@ class ReferencesTest extends Specification {
                   params.dbsnp: /r/dbsnp.vcf
                   params.nested.bed: refs/n.bed
                   params.vep: /r/vep
-                Give each its checksum in checksum.params, or false to skip the check""".stripIndent()
+                Give each its checksum in checksum.params or in a file of checksum.manifests, or set it to false in checksum.params to skip the check""".stripIndent()
             load([unlisted: 'warn'], params).empty
             load([:], params).empty
     }
