@@ -223,6 +223,10 @@ process {
 
 If jobs wait a long time in your queue, set `executor = 'local'` there to run each check beside Nextflow.
 
+A small file can wait behind large ones, so raise `maxForks` if your cluster has room for more jobs.
+
+Tasks that wait for a check are submitted one by one, even if their process uses `array`.
+
 ## Configuration
 
 This plugin supports the following Nextflow configuration:

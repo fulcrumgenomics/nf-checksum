@@ -10,7 +10,7 @@ import java.nio.file.Path
 @CompileStatic
 class Reference {
 
-    static enum Status { SKIPPED, NOT_USED, CACHED, CHECKING, VERIFIED, MISMATCHED, FAILED }
+    static enum Status { NOT_SET, SKIPPED, NOT_USED, CACHED, CHECKING, VERIFIED, MISMATCHED, FAILED }
 
     /** The job that checked a reference, perhaps with others. */
     @TupleConstructor
@@ -25,14 +25,15 @@ class Reference {
     final Path path
     final Digest expected
     final String source
-    volatile Status status = Status.NOT_USED
+    volatile Status status
     volatile String computed
     volatile Job job
 
-    Reference(Path path, Digest expected, String source) {
+    Reference(Path path, Digest expected, String source, Status status = Status.NOT_USED) {
         this.path = path
         this.expected = expected
         this.source = source
+        this.status = status
     }
 
     static String describe(List<Reference> references) {
@@ -61,10 +62,10 @@ class Reference {
     }
 
     String getName() {
-        path.fileName.toString()
+        path == null ? source : path.fileName.toString()
     }
 
     String getUri() {
-        path.toUriString()
+        path == null ? '' : path.toUriString()
     }
 }

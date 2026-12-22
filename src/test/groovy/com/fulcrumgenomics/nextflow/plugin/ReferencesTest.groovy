@@ -62,7 +62,7 @@ class ReferencesTest extends Specification {
         given:
             final params = [genome: touch('genome.fa').toString(), refs: [dbsnp: touch('dbsnp.vcf')], unset: null, off: false]
         expect:
-            load([params: [genome: A, refs: [dbsnp: B], unset: A, off: A]], params).all.collectEntries { [it.source, it.expected.hex] } == ['params.genome': A, 'params.refs.dbsnp': B]
+            load([params: [genome: A, refs: [dbsnp: B], unset: A, off: A]], params).all.collectEntries { [it.source, it.expected?.hex] } == ['params.genome': A, 'params.refs.dbsnp': B, 'params.unset': null, 'params.off': null]
     }
 
     def 'a checksum for a parameter that does not exist or is not one path is an error'() {

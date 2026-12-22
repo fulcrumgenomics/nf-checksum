@@ -17,13 +17,13 @@ class ChecksumReport {
     private static final int SHORT_DIGEST = 12
     private static final String RESET = '\u001B[0m'
     private static final Map<Status, String> SYMBOLS = [
-        (Status.VERIFIED): '✔', (Status.MISMATCHED): '✘', (Status.FAILED): '✘', (Status.CHECKING): '?', (Status.CACHED): '↺', (Status.NOT_USED): '-', (Status.SKIPPED): '-',
+        (Status.VERIFIED): '✔', (Status.MISMATCHED): '✘', (Status.FAILED): '✘', (Status.CHECKING): '?', (Status.CACHED): '↺', (Status.NOT_USED): '-', (Status.SKIPPED): '-', (Status.NOT_SET): '-',
     ]
     private static final Map<Status, String> COLORS = [
-        (Status.VERIFIED): '\u001B[32m', (Status.MISMATCHED): '\u001B[31m', (Status.FAILED): '\u001B[31m', (Status.CHECKING): '\u001B[33m', (Status.CACHED): '\u001B[36m', (Status.NOT_USED): '\u001B[2m', (Status.SKIPPED): '\u001B[33m',
+        (Status.VERIFIED): '\u001B[32m', (Status.MISMATCHED): '\u001B[31m', (Status.FAILED): '\u001B[31m', (Status.CHECKING): '\u001B[33m', (Status.CACHED): '\u001B[36m', (Status.NOT_USED): '\u001B[2m', (Status.SKIPPED): '\u001B[33m', (Status.NOT_SET): '\u001B[33m',
     ]
     private static final Map<Status, String> COUNTED = [
-        (Status.VERIFIED): 'verified', (Status.MISMATCHED): 'mismatched', (Status.FAILED): 'failed', (Status.CHECKING): 'unfinished', (Status.CACHED): 'cached', (Status.NOT_USED): 'not used', (Status.SKIPPED): 'skipped',
+        (Status.VERIFIED): 'verified', (Status.MISMATCHED): 'mismatched', (Status.FAILED): 'failed', (Status.CHECKING): 'unfinished', (Status.CACHED): 'cached', (Status.NOT_USED): 'not used', (Status.SKIPPED): 'skipped', (Status.NOT_SET): 'not set',
     ]
 
     final Collection<Reference> references
@@ -60,13 +60,13 @@ class ChecksumReport {
             Files.createDirectories(path.parent)
             path.text = toTsv()
         }
-        catch (IOException e) {
+        catch (Exception e) {
             log.warn "Could not write the checksum report to ${location}: ${e.message}"
         }
     }
 
     private static String digest(List<Reference> group) {
-        if (group.first().status == Status.SKIPPED) {
+        if (group.first().expected == null) {
             return ''
         }
         final algorithms = group*.expected*.algorithm.unique().join(', ')
@@ -75,11 +75,12 @@ class ChecksumReport {
 
     private static String verified(List<Reference> group) {
         final jobs = group*.job*.id.unique().size()
-        final others = group.first().job.files - group.size()
+        final job = group.first().job
+        final others = job.files - group.size()
         if (jobs > 1) {
             return "verified by ${jobs} jobs"
         }
-        "verified in ${group.first().job.elapsed}${others ? " with ${others} other file${others == 1 ? '' : 's'}" : ''}"
+        "verified${job.elapsed == null ? '' : " in ${job.elapsed}"}${others ? " with ${others} other file${others == 1 ? '' : 's'}" : ''}"
     }
 
     private static String result(List<Reference> group) {
@@ -94,6 +95,8 @@ class ChecksumReport {
                 return 'the run ended before its check did'
             case Status.CACHED:
                 return 'only used by cached tasks, so not checked in this run'
+            case Status.NOT_SET:
+                return 'its parameter is not set, so nothing was checked'
             case Status.SKIPPED:
                 return 'skipped, because its checksum is false'
             default:

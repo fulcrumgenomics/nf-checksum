@@ -2,6 +2,7 @@ package com.fulcrumgenomics.nextflow.plugin
 
 import groovy.transform.CompileDynamic
 import groovy.transform.CompileStatic
+import groovy.util.logging.Slf4j
 import groovyx.gpars.dataflow.DataflowWriteChannel
 import groovyx.gpars.dataflow.operator.PoisonPill
 import nextflow.Session
@@ -10,6 +11,7 @@ import nextflow.extension.CH
 import nextflow.processor.ErrorStrategy
 import nextflow.processor.TaskProcessor
 import nextflow.processor.TaskRun
+import nextflow.script.BaseScript
 import nextflow.script.ProcessDef
 import nextflow.script.ScriptLoaderFactory
 import nextflow.script.ScriptMeta
@@ -18,6 +20,7 @@ import java.nio.file.Files
 import java.nio.file.Path
 
 /** The `NF_CHECKSUM` process, which joins the run when the first reference has to be checked. */
+@Slf4j(category = 'nextflow.checksum')
 @CompileStatic
 class ChecksumProcess {
 
@@ -112,6 +115,20 @@ class ChecksumProcess {
         file.text = ChecksumProcess.getResourceAsStream('/nf-checksum/main.nf').getText('UTF-8')
         final loader = ScriptLoaderFactory.create(session).setModule(true).parse(file)
         loader.runScript()
-        ScriptMeta.get(loader.script).getProcess(NAME)
+        final process = ScriptMeta.get(loader.script).getProcess(NAME)
+        unlist(loader.script)
+        process
+    }
+
+    /** Nextflow gives each script it loads the same class name, so it could report an error in the pipeline as one in this script. */
+    @CompileDynamic
+    private static void unlist(BaseScript script) {
+        try {
+            ScriptMeta.@REGISTRY.remove(script)
+            ScriptMeta.addResolvedName(NAME)
+        }
+        catch (GroovyRuntimeException e) {
+            log.debug("Errors in the pipeline may refer to the script of ${NAME}", e)
+        }
     }
 }

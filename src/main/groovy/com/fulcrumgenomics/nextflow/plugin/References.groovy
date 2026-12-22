@@ -26,10 +26,11 @@ class References {
         final specs = schemaSpecs(config, projectDir) + config.params
         specs.each { name, spec ->
             final value = paramValue(params, name)
+            final source = "params.${name}".toString()
             if (!value) {
+                references.byKey["${source} is not set".toString()] = new Reference(null, null, source, Reference.Status.NOT_SET)
                 return
             }
-            final source = "params.${name}".toString()
             if (isOff(spec)) {
                 references.skip(value, source)
                 return
@@ -135,8 +136,7 @@ class References {
 
     private void skip(Object value, String source) {
         if (value instanceof Path || value instanceof CharSequence) {
-            final reference = new Reference(value instanceof Path ? value : FileHelper.asPath(value.toString()), null, source)
-            reference.status = Reference.Status.SKIPPED
+            final reference = new Reference(value instanceof Path ? value : FileHelper.asPath(value.toString()), null, source, Reference.Status.SKIPPED)
             byKey["${reference.uri} skipped by ${source}".toString()] = reference
         }
     }

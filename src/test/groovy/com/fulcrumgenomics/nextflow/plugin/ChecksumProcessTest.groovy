@@ -1,5 +1,7 @@
 package com.fulcrumgenomics.nextflow.plugin
 
+import nextflow.Session
+import nextflow.script.ScriptMeta
 import spock.lang.Specification
 
 class ChecksumProcessTest extends Specification {
@@ -30,5 +32,14 @@ class ChecksumProcessTest extends Specification {
             type      || command
             'fargate' || ''
             'ec2'     || 'aws s3 cp --only-show-errors'
+    }
+
+    def 'Nextflow cannot mistake the script of the check for the script of the pipeline'() {
+        given:
+            ScriptMeta.reset()
+        when:
+            new ChecksumProcess(new Session(), true)
+        then:
+            ScriptMeta.allScriptNames().isEmpty()
     }
 }

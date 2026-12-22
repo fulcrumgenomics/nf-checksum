@@ -68,7 +68,11 @@ make install
 
 Held tasks wait before submission rather than before publication, for two reasons.
 They take up no slots in the queue, so they can never block the check they wait for.
-And a task that read a corrupt file is never cached, so a later `-resume` cannot reuse its results.
+And no task runs on a corrupt file, so there are no bad results for a later `-resume` to reuse.
+Results from before a checksum was added are still reused, and the summary then says that the file was not checked.
+
+When a check fails, Nextflow may exit before a slow scheduler has answered, which can leave a job in the queue.
+Such a job only uses references that were verified.
 
 ## What Is Not Checked
 
@@ -76,6 +80,7 @@ And a task that read a corrupt file is never cached, so a later `-resume` cannot
 - The copy of a reference that an executor makes for each task. The check reads the reference itself.
 - References that only cached tasks used, since those tasks do not run again.
 - Files in a directory that its checksum file does not list.
+- A file that a pipeline falls back to when its parameter is not set. The summary lists the parameter as not set.
 - Files that a directory only links to, unless they are listed by a path in that directory.
 
 ## Using the Plugin Locally

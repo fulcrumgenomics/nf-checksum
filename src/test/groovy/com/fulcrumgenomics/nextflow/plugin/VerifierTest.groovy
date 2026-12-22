@@ -8,6 +8,7 @@ import nextflow.processor.TaskHandler
 import nextflow.processor.TaskId
 import nextflow.processor.TaskProcessor
 import nextflow.processor.TaskRun
+import nextflow.trace.event.TaskEvent
 import spock.lang.Specification
 import spock.lang.TempDir
 
@@ -102,7 +103,12 @@ class VerifierTest extends Specification {
         }
         final verifier = new Verifier(Mock(Session), process, references)
         final launched = []
-        inputs.eachWithIndex { paths, index -> verifier.admit(task(index, *paths)) { launched << index } }
+        inputs.eachWithIndex { paths, index ->
+            verifier.admit(task(index, *paths)) {
+                assert references.usedBy(paths.collect { new FileHolder(it) }).every { it.verified }
+                launched << index
+            }
+        }
         for (int done = 0; done < jobs.size(); done++) {
             assert jobs.size() - done <= maxJobs
             final finished = check(done, 'a' * 32)
@@ -142,6 +148,84 @@ class VerifierTest extends Specification {
             source          || sizes
             'files'         || [10, 10, 10, 10]
             '/refs/MD5SUMS' || [40]
+    }
+
+    def 'a task waits for all of its references, which other tasks may share'() {
+        given:
+            final paths = (1..30).collect { Files.write(dir.resolve("ref${it}.fa"), 'ACGT'.bytes) }
+            final references = new References()
+            paths.each { references.add(it, new Digest('md5', 'a' * 32), 'files') }
+        expect:
+            checkAll(references, (0..<60).collect { [paths[it % 30], paths[(it * 7 + 3) % 30], paths[(it * 11 + 5) % 30]].unique() }, 4).flatten().toSet() == references.all.toSet()
+    }
+
+    def 'files on S3 have jobs of their own because only they can be streamed'() {
+        given:
+            final groups = (1..12).collect { number -> [Stub(Reference) { getExpected() >> new Digest('md5', 'a' * 32); isOnS3() >> (number % 3 == 0) }] }
+        expect:
+            Verifier.split(groups, 4).every { it*.onS3.unique().size() == 1 }
+            Verifier.split(groups, 4).flatten().size() == 12
+    }
+
+    def 'one unreadable file does not hide what the job found for the others'() {
+        given:
+            final paths = ['good', 'bad', 'unreadable'].collect { Files.write(dir.resolve("${it}.fa"), 'ACGT'.bytes) }
+            final references = new References()
+            paths.each { references.add(it, new Digest('md5', 'a' * 32), '/refs/MD5SUMS') }
+            final verifier = new Verifier(Mock(Session), Mock(ChecksumProcess) { getMaxJobs() >> 4 }, references)
+            verifier.admit(task(1, *paths)) { assert false }
+            final finished = check(0, 'a' * 32)
+            finished.task.workDir.resolve('digests.tsv').text = "0\t${'a' * 32}\n1\t${'b' * 32}\nseconds\t1\nfinished\t2026-12-21T18:30:00Z\n"
+        when:
+            verifier.completed(finished)
+        then:
+            final e = thrown(ChecksumException)
+            e.message.contains("bad.fa\n    expected: md5:${'a' * 32}\n    computed: md5:${'b' * 32}")
+            e.message.contains("Could not read this reference, so no task that needs it was started:\n  ${paths[2]}\n")
+            references.all*.status*.name() == ['VERIFIED', 'MISMATCHED', 'FAILED']
+    }
+
+    def 'a time that cannot be read does not fail a check'() {
+        given:
+            final genome = Files.write(dir.resolve('genome.fa'), 'ACGT'.bytes)
+            final references = new References()
+            references.add(genome, new Digest('md5', 'a' * 32), 'params.genome')
+            final verifier = new Verifier(Mock(Session), Mock(ChecksumProcess) { getMaxJobs() >> 4 }, references)
+            verifier.admit(task(1, genome)) { }
+        when:
+            verifier.completed(check(0, 'a' * 32, '+ compute_all'))
+        then:
+            references.all.first().verified
+            new ChecksumReport(references.all, 'happy_euler').toSummary(false).endsWith('  verified')
+    }
+
+    def 'the observer stops the run when a task goes around the check'() {
+        given:
+            final genome = Files.write(dir.resolve('genome.fa'), 'ACGT'.bytes)
+            final session = Mock(Session)
+            final observer = new ChecksumObserver()
+            observer.@session = session
+            observer.@verifier = verifier(genome)
+        when:
+            observer.onTaskSubmit(new TaskEvent(handler(task(1, genome)), null))
+        then:
+            1 * session.abort(_ as ChecksumException)
+    }
+
+    def 'no task is started once an error has stopped the run'() {
+        given:
+            final genome = Files.write(dir.resolve('genome.fa'), 'ACGT'.bytes)
+            final references = new References()
+            references.add(genome, new Digest('md5', 'a' * 32), 'params.genome')
+            boolean aborted = false
+            final session = Mock(Session) { isAborted() >> { aborted } }
+            final verifier = new Verifier(session, Mock(ChecksumProcess) { getMaxJobs() >> 4 }, references)
+            final started = []
+            (1..3).each { id -> verifier.admit(task(id, genome)) { started << id; aborted = true } }
+        when:
+            verifier.completed(check(0, 'a' * 32))
+        then:
+            started == [1]
     }
 
     def 'one job never mixes algorithms'() {

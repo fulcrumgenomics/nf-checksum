@@ -23,9 +23,9 @@ process NF_CHECKSUM {
     compute() {
         local i digest
         for (( i = \$1; i < \${#sources[@]}; i += ${task.cpus} )); do
-            digest=\$(${stream} ${tool} ${redirect}) || {
+            digest=\$(${stream} ${tool} ${redirect}) || digest=\$(sleep 5; ${stream} ${tool} ${redirect}) || {
                 echo "nf-checksum: could not compute the ${tool} of \${sources[i]}" >&2
-                exit 1
+                continue
             }
             printf '%s\\t%s\\n' "\$i" "\${digest%% *}"
         done
@@ -45,9 +45,12 @@ process NF_CHECKSUM {
     TIMEFORMAT=%R
     { time compute_all 2>&3; } 3>&2 2> seconds
 
+    cat worker.* > computed.tsv
+    [ -s computed.tsv ] || exit 1
+
     {
-        cat worker.*
-        printf 'seconds\\t%s\\n' "\$(cat seconds)"
+        cat computed.tsv
+        printf 'seconds\\t%s\\n' "\$(tail -n 1 seconds)"
         printf 'finished\\t%s\\n' "\$(date -u +%Y-%m-%dT%H:%M:%SZ)"
     } > digests.tsv
     """

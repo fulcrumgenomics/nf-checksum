@@ -1,6 +1,7 @@
 package com.fulcrumgenomics.nextflow.plugin
 
 import com.fulcrumgenomics.nextflow.plugin.Reference.Status
+import groovy.transform.CompileDynamic
 import groovy.transform.CompileStatic
 import groovy.transform.TupleConstructor
 import groovy.util.logging.Slf4j
@@ -21,6 +22,7 @@ class Verifier {
 
     @TupleConstructor
     private static class HeldTask {
+        final TaskRun task
         final Collection<Reference> references
         final Runnable launch
     }
@@ -56,7 +58,7 @@ class Verifier {
             final unverified = used.findAll { !it.verified }
             if (unverified) {
                 log.debug "Holding task '${task.lazyName()}' until ${unverified.size()} reference(s) are verified"
-                held << new HeldTask(unverified, launch)
+                held << new HeldTask(task, unverified, launch)
                 check(unverified.findAll { it.unchecked })
                 return
             }
@@ -102,16 +104,15 @@ class Verifier {
             return
         }
         final results = ChecksumProcess.results(task)
-        final job = new Reference.Job(id, batch.size(), task.workDir, Duration.of((long) (results.seconds.replace(',', '.').toBigDecimal() * 1000)), results.finished)
+        final job = new Reference.Job(id, batch.size(), task.workDir, duration(results.seconds), results.finished)
         batch.eachWithIndex { Reference reference, int index ->
             reference.job = job
             reference.computed = results[index.toString()]
-            reference.status = reference.computed == reference.expected.hex ? Status.VERIFIED : Status.MISMATCHED
+            reference.status = !reference.computed ? Status.FAILED : reference.computed == reference.expected.hex ? Status.VERIFIED : Status.MISMATCHED
         }
-        final mismatched = batch.findAll { !it.verified }
-        if (mismatched) {
+        if (!batch.every { it.verified }) {
             stopped = true
-            throw new ChecksumException(describe(mismatched))
+            throw new ChecksumException([describe(batch.findAll { it.status == Status.MISMATCHED }), unreadable(batch.findAll { it.status == Status.FAILED })].findAll().join('\n'))
         }
         log.debug "Verified ${Reference.describe(batch)}"
         synchronized (this) {
@@ -162,16 +163,28 @@ class Verifier {
             ready = held.findAll { task -> task.references.every { it.verified } }
             held.removeAll(ready)
         }
-        try {
-            ready.each { task ->
-                if (!stopped) {
-                    task.launch.run()
+        ready.each { waiting ->
+            try {
+                if (!stopped && !session.aborted) {
+                    waiting.launch.run()
                 }
             }
+            catch (Throwable e) {
+                failed(waiting.task, e)
+            }
         }
-        catch (Throwable e) {
-            session.abort(e)
-        }
+    }
+
+    /** Leave the error to Nextflow, as if the task had never waited, through a method that only dynamic code can call. */
+    @CompileDynamic
+    private static void failed(TaskRun task, Throwable error) {
+        task.processor.handleException(error, task)
+    }
+
+    /** How long a job took, unless its shell printed something else, since a run never fails for that. */
+    private static Duration duration(String seconds) {
+        final text = seconds?.replace(',', '.')
+        text?.isBigDecimal() ? Duration.of((long) (text.toBigDecimal() * 1000)) : null
     }
 
     /** Nextflow misses a job that was being submitted while the run was stopped, but not a local task, which starts later. */
@@ -188,7 +201,18 @@ class Verifier {
         }
     }
 
+    private static String unreadable(List<Reference> failed) {
+        if (!failed) {
+            return ''
+        }
+        final one = failed.size() == 1
+        "Could not read ${one ? 'this reference' : 'these references'}, so no task that needs ${one ? 'it' : 'them'} was started:\n  ${failed*.uri.join('\n  ')}\nThe reason is in ${failed.first().job.workDir.resolve('.command.err').toUriString()}"
+    }
+
     private String describe(List<Reference> mismatched) {
+        if (!mismatched) {
+            return ''
+        }
         final details = mismatched.collect { reference ->
             "  ${reference.uri}\n    expected: ${reference.expected}\n    computed: ${reference.computed ? "${reference.expected.algorithm}:${reference.computed}" : 'nothing'}"
         }

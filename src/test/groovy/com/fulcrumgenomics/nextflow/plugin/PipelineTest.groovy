@@ -172,6 +172,68 @@ class PipelineTest extends Specification {
             extra << ['', IGNORE_ERRORS]
     }
 
+    def 'a check that fails once is repeated, and the tasks that wait for it still run'() {
+        when:
+            final genome = write('genome.fa', 'ACGT')
+            final result = run("""
+                checksum { params { genome = 'sha256:${digest(genome)}' }; report = 'checksums.tsv' }
+                process { withName: 'NF_CHECKSUM' { beforeScript = { task.attempt == 1 ? 'exit 3' : 'true' } } }
+            """, ['--genome', "${genome}"])
+        then:
+            result.exit == 0
+            !result.hung
+            result.count('NF_CHECKSUM') == 2
+            result.count('ALIGN') == 2
+            report()*.status == ['verified']
+    }
+
+    def 'a checksum for a parameter that is not set is reported'() {
+        when:
+            final result = run("params.other = null\nchecksum { params { other = '${'0' * 64}' }; report = 'checksums.tsv' }", ['--genome', "${write('genome.fa', 'ACGT')}"])
+        then:
+            result.exit == 0
+            result.output.contains('Reference checksums: 1 not set')
+            result.output.contains('- params.other    its parameter is not set, so nothing was checked')
+            report()*.status == ['not_set']
+    }
+
+    def 'a shell that prints each command does not fail a check'() {
+        when:
+            final genome = write('genome.fa', 'ACGT')
+            final result = run("checksum.params.genome = '${digest(genome)}'\nprocess.shell = ['/bin/bash', '-euxo', 'pipefail']", ['--genome', "${genome}"])
+        then:
+            result.exit == 0
+            result.output =~ /verified in \d+/
+    }
+
+    def 'the error of a task that cannot start after its check is printed'() {
+        when:
+            final genome = write('genome.fa', 'ACGT')
+            final result = run("checksum.params.genome = '${digest(genome)}'\nprocess { withName: 'ALIGN' { time = 'abc' } }", ['--genome', "${genome}"])
+        then:
+            result.exit != 0
+            result.output.contains("Error executing process > 'ALIGN")
+            result.output.contains('Not a valid `time` value')
+    }
+
+    def 'a report that cannot be written is a warning'() {
+        when:
+            final genome = write('genome.fa', 'ACGT')
+            final result = run("checksum { params { genome = '${digest(genome)}' }; report = 'nope://x/checksums.tsv' }", ['--genome', "${genome}"])
+        then:
+            result.exit == 0
+            result.output.contains('Could not write the checksum report to nope://x/checksums.tsv')
+    }
+
+    def 'an error in the script of the pipeline points to that script'() {
+        when:
+            final script = write('main.nf', 'workflow {\n def missing = null\n missing.size()\n}\n')
+            final result = run('', [], [:], script)
+        then:
+            result.exit != 0
+            result.output.contains("Check script '${script}' at line: 3")
+    }
+
     def 'a check that cannot run fails the run, even when the pipeline ignores errors'() {
         given:
             final genome = write('genome.fa', 'ACGT')
@@ -198,7 +260,8 @@ class PipelineTest extends Specification {
         then:
             result.exit != 0
             result.count('ANNOTATE') == 0
-            result.output.contains("nf-checksum: could not compute the sha256sum of ${dir}/refs/vep/b/missing.txt")
+            result.output.contains("Could not read this reference, so no task that needs it was started:\n  ${dir}/refs/vep/b/missing.txt\n")
+            Path.of(result.output.find(/The reason is in (\S+)/) { it[1] }).text.contains("nf-checksum: could not compute the sha256sum of ${dir}/refs/vep/b/missing.txt")
     }
 
     def 'a resumed run with only cached tasks checks nothing'() {
@@ -305,6 +368,7 @@ class PipelineTest extends Specification {
             extra                                                  || atOnce
             ''                                                     || 4
             "process { withName: 'NF_CHECKSUM' { maxForks = 1 } }" || 1
+            "process { withName: 'NF_CHECKSUM' { maxForks = 0 } }" || 30
     }
 
     def 'manifests, a schema and a symbolic link all find the reference'() {
