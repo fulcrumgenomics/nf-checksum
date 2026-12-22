@@ -78,7 +78,7 @@ Such a job only uses references that were verified.
 ## What Is Not Checked
 
 - References that a task takes as a string, or that a channel operator reads. Only `path` inputs and the image file of a task are seen.
-- An image that a task takes from a registry.
+- Images that are not files, such as those of Docker.
 - The copy of a reference that an executor makes for each task. The check reads the reference itself.
 - References that only cached tasks used, since those tasks do not run again.
 - Files in a directory that its checksum file does not list.

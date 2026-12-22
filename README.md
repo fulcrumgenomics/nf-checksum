@@ -216,18 +216,23 @@ Set `checksum.unlisted` to `false` to turn this off, or to `'error'` to stop the
 
 #### Container Images
 
-An Apptainer or Singularity image file can be checked like any other reference:
+Apptainer and Singularity image files can be checked too.
+If your processes use different images, keep one checksum file beside them:
 
 ```nextflow
-params.image = '/shared/images/tools.sif'
-checksum.params.image = 'sha256:3a6eb0790f39ac87c94f3856b2dd2c5d110e6811602261a9a923d3bb23adc8b7'
-process.container = params.image
+checksum.manifests = ['/shared/images/SHA256SUMS']
+
+process {
+    withName: 'ALIGN' { container = '/shared/images/bwa.sif' }
+    withName: 'CALL' { container = '/shared/images/bcftools.sif' }
+}
 ```
 
-Every task that runs in the image waits for its check.
-The check runs in that image too, unless `NF_CHECKSUM` has [a container of its own](#containers-and-cpus).
+Each task waits only for the check of its own image.
+A check runs in the default image of your pipeline, if it has one, unless `NF_CHECKSUM` has [a container of its own](#containers-and-cpus).
 
-For an image from a registry, give its digest in its name instead, as in `ubuntu@sha256:<digest>`.
+This also works for the images that Nextflow downloads to `apptainer.cacheDir`, once they are there.
+With Docker, give the digest in the name of the image instead, as in `ubuntu@sha256:<digest>`.
 
 #### Proof of Each Check
 

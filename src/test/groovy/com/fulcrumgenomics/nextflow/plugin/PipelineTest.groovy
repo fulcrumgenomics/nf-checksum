@@ -355,6 +355,33 @@ class PipelineTest extends Specification {
             false | false   || true     | []
     }
 
+    def 'a task waits only for its own image file, which may be one that Nextflow downloaded'() {
+        given:
+            final genome = write('genome.fa', 'ACGT')
+            final tools = write('images/tools.sif', 'tools')
+            final cached = write('cache/align-1.0.img', 'align')
+            write('images/SHA256SUMS', "${digest(tools)}  tools.sif\n")
+            write('cache/SHA256SUMS', "${good ? digest(cached) : '0' * 64}  align-1.0.img\n")
+        when:
+            final result = run("""
+                checksum.manifests = ['${dir}/images/SHA256SUMS', '${dir}/cache/SHA256SUMS']
+                process {
+                    withName: 'TRIM' { container = '${tools}' }
+                    withName: 'ALIGN' { container = 'align:1.0' }
+                    withName: 'CALL' { container = '${tools}' }
+                }
+                apptainer { enabled = true; cacheDir = '${dir}/cache' }
+            """, ['--genome', "${genome}"], [PATH: "${RESOURCES}/apptainer:${System.getenv('PATH')}".toString()])
+        then:
+            (result.exit == 0) == good
+            result.names('NF_CHECKSUM') == ['NF_CHECKSUM (align-1.0.img)', 'NF_CHECKSUM (tools.sif)']
+            result.names('TRIM')
+            result.count('ALIGN') == (good ? 2 : 0)
+            result.count('CALL') == (good ? 2 : 0)
+        where:
+            good << [true, false]
+    }
+
     def 'a checksum file covers the files of a directory in one job'() {
         given:
             final genome = write('genome.fa', 'ACGT')
