@@ -2,6 +2,7 @@ package com.fulcrumgenomics.nextflow.plugin
 
 import groovy.transform.CompileStatic
 import groovy.util.logging.Slf4j
+import nextflow.SysEnv
 import nextflow.file.FileHelper
 import nextflow.file.FileHolder
 import nextflow.file.FilePatternSplitter
@@ -44,7 +45,7 @@ class References {
                 throw new ChecksumException("The checksum for the parameter '${name}' is not set; give its checksum, or false to skip the check")
             }
             references.settings[source] = optionOrSetting(name, spec.toString(), params)
-            references.add(toPath(value, name), spec.toString(), source)
+            references.add(located(source) { toPath(value, name) }, spec.toString(), source)
         }
         config.files.each { file, spec ->
             if (isOff(spec)) {
@@ -52,7 +53,8 @@ class References {
                 return
             }
             if (!spec) {
-                throw new ChecksumException("The checksum for ${file} is not set; give its checksum, or false to skip the check")
+                final hint = SysEnv.get('NXF_SYNTAX_PARSER') == 'v1' ? ". With NXF_SYNTAX_PARSER=v1, Nextflow loses it if the path has a variable in it, unless the path is written as (\"...\".toString())" : ''
+                throw new ChecksumException("The checksum for ${file} is not set; give its checksum, or false to skip the check${hint}")
             }
             final path = pathOf(file)
             if (!Files.exists(path)) {
@@ -147,7 +149,7 @@ class References {
             return
         }
         final isText = value instanceof CharSequence
-        final path = value instanceof Path || (isText && !isRemote(value)) ? pathOf(value) : null
+        final path = value instanceof Path ? value : isText && !isRemote(value) ? pathOf(value) : null
         final reference = path == null ? new Reference(isText ? value.toString() : '', source, Reference.Status.SKIPPED) : new Reference(path, null, source, Reference.Status.SKIPPED)
         byKey["${reference.uri} skipped by ${source}".toString()] = reference
         if (source == 'files') {
@@ -178,17 +180,11 @@ class References {
     private Map<String, Set<Object>> unlisted(ParameterSchema schema, ChecksumConfig config) {
         final given = schema.checksums.keySet() + config.params.keySet()
         final values = new LinkedHashMap<String, Set<Object>>()
-        schema.paths.findAll { !isBelow(it.name, given) }.each { declared ->
+        schema.paths.findAll { !it.groups.any { group -> group in given } }.each { declared ->
             final all = declared.value instanceof Collection ? (Collection) declared.value : [declared.value]
             values.computeIfAbsent(declared.name) { new LinkedHashSet<Object>() }.addAll(all.findAll { it && !isCovered(it) })
         }
         values.findAll { name, missing -> missing }
-    }
-
-    /** Whether one of these is the parameter, or a group that it is in. */
-    private static boolean isBelow(String name, Set<String> names) {
-        final parts = name.tokenize('.')
-        (1..parts.size()).any { int size -> parts.take(size).join('.') in names }
     }
 
     /** Whether a value is a covered path, which never needs the file system of a remote one that no covered path is on. */
@@ -297,25 +293,34 @@ class References {
             return path.toTargetPath()
         }
         final root = path.absolute ? null : FileHelper.fileRootDir()
+        if (root != null && value instanceof Path) {
+            throw new ChecksumException("The path ${path} could be two different files, because NXF_FILE_ROOT is set; give its full path")
+        }
         root == null ? path : root.resolve(path.toString())
     }
 
     private static Object paramValue(Map params, String name, Set<String> declared) {
-        Object value = params
-        for (String key : name.tokenize('.')) {
-            if (value instanceof Collection) {
-                value = ((Collection) value).findResults { it instanceof Map ? it.get(key) : null }
-                continue
-            }
-            if (!(value instanceof Map) || !((Map) value).containsKey(key)) {
-                if (name in declared) {
-                    return null
-                }
-                throw new ChecksumException("There is a checksum for the parameter '${name}', but the pipeline has no such parameter")
-            }
-            value = ((Map) value).get(key)
+        final found = valuesAt(params, name)
+        if (!found && !(name in declared)) {
+            throw new ChecksumException("There is a checksum for the parameter '${name}', but the pipeline has no such parameter")
         }
-        value
+        found ? found.first() : null
+    }
+
+    /** The value of a nested parameter if there is one, where a name may have dots in it and a list gives its own list of values. */
+    private static List<Object> valuesAt(Object node, String name) {
+        if (node instanceof Collection) {
+            final values = ((Collection) node).collectMany { valuesAt(it, name) }
+            return values ? [(Object) values] : []
+        }
+        if (!(node instanceof Map)) {
+            return []
+        }
+        final map = (Map) node
+        if (map.containsKey(name)) {
+            return [map.get(name)]
+        }
+        map.keySet()*.toString().findAll { name.startsWith("${it}.") }.findResult([]) { String key -> valuesAt(map.get(key), name.substring(key.length() + 1)) ?: null }
     }
 
     private static Path toPath(Object value, String name) {

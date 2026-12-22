@@ -238,10 +238,116 @@ class ReferencesTest extends Specification {
         where:
             config                                          | params
             [params: [genome: A]]                           | [genome: 'refs/genome.fa']
-            [params: [genome: A]]                           | [genome: Path.of('refs/genome.fa')]
             [params: [genome: 'refs/genome.sha256']]        | [genome: 'refs/genome.fa']
             [files: ['refs/genome.fa': A]]                  | [:]
             [manifests: 'refs/genome.sha256']               | [:]
+    }
+
+    def 'a relative path object could be in the file root or the launch folder, so it is refused'() {
+        given:
+            touch('nextflow_schema.json', '{"properties": {"genome": {"format": "file-path"}}}')
+            SysEnv.push([NXF_FILE_ROOT: "${dir}/root".toString()])
+        when:
+            load([params: [genome: A]], [genome: Path.of('refs/genome.fa')])
+        then:
+            final e = thrown(ChecksumException)
+            e.message == 'The path refs/genome.fa could be two different files, because NXF_FILE_ROOT is set; give its full path (params.genome)'
+        when:
+            load([unlisted: 'error'], [genome: Path.of('refs/genome.fa')])
+        then:
+            final unlisted = thrown(ChecksumException)
+            unlisted.message.contains('  params.genome: refs/genome.fa')
+        and:
+            load([params: [genome: false]], [genome: Path.of('refs/genome.fa')]).all*.name == ['genome.fa']
+        cleanup:
+            SysEnv.pop()
+    }
+
+    def 'a schema that refers to itself ends, whatever the value is'() {
+        given:
+            touch('nextflow_schema.json', '{"$defs": {"paths": {"anyOf": [{"type": "string", "format": "file-path", "checksum": "' + A + '"}, {"type": "array", "items": {"$ref": "#/$defs/paths"}}]}}, "properties": {"genome": {"$ref": "#/$defs/paths"}}}')
+        expect:
+            load([:], [genome: '/r/genome.fa']).all*.expected*.hex == [A]
+        when:
+            load([:], [genome: ['/r/genome.fa', ['/r/other.fa']]])
+        then:
+            final e = thrown(ChecksumException)
+            e.message.startsWith("The checksum of 'genome' in the parameter schema is for the files of a list")
+    }
+
+    def 'a name with dots in it is found, whether its checksum is in the schema or the config'() {
+        given:
+            touch('nextflow_schema.json', '{"properties": {"genomes": {"additionalProperties": {"properties": {"fasta": {"format": "path"' + inSchema + '}}}}}}')
+            final genomes = ['GRCh38': [bed: '/r/38.bed'], 'GRCh38.p14': [fasta: '/r/p14.fa'], 'a.b': [[fasta: '/r/x.fa'], [fasta: '/r/y.fa']], 'c.d': '/r/cd.fa']
+        expect:
+            load([params: params], [genomes: genomes]).all.findAll { it.uri }.collectEntries { [it.uri, it.expected?.hex] } == found
+        where:
+            inSchema                     | params                                            || found
+            ''                           | [genomes: ['GRCh38.p14': [fasta: A]]]             || ['/r/p14.fa': A]
+            ''                           | ['genomes.GRCh38.p14.fasta': A]                   || ['/r/p14.fa': A]
+            ', "checksum": false'        | [genomes: ['GRCh38.p14': [fasta: A]]]             || ['/r/p14.fa': A, '/r/x.fa': null, '/r/y.fa': null]
+            ''                           | [genomes: ['a.b': [fasta: false]]]                || ['/r/x.fa': null, '/r/y.fa': null]
+            ''                           | [genomes: ['c.d': A]]                             || ['/r/cd.fa': A]
+    }
+
+    def 'a checksum that the older parser loses comes with advice'() {
+        given:
+            SysEnv.push([NXF_SYNTAX_PARSER: parser])
+        when:
+            load([files: ['/r/genome.fa': null]], [:])
+        then:
+            final e = thrown(ChecksumException)
+            e.message.startsWith('The checksum for /r/genome.fa is not set; give its checksum, or false to skip the check')
+            e.message.contains('.toString()') == (parser == 'v1')
+        cleanup:
+            SysEnv.pop()
+        where:
+            parser << ['v1', 'v2']
+    }
+
+    def 'a setting for one group says nothing about another whose name only starts the same'() {
+        given:
+            touch('nextflow_schema.json', '{"properties": {"genomes": {"additionalProperties": {"properties": {"fasta": {"format": "path"}}}}}}')
+            final genomes = [GRCh38: [fasta: '/r/38.fa'], 'GRCh38.p14': [fasta: '/r/p14.fa']]
+        when:
+            load([unlisted: 'error', params: [genomes: [GRCh38: false]]], [genomes: genomes])
+        then:
+            final e = thrown(ChecksumException)
+            e.message.contains('  params.genomes.GRCh38.p14.fasta: /r/p14.fa\n')
+            !e.message.contains('/r/38.fa')
+        when:
+            load([unlisted: 'error', params: [genomes: false]], [genomes: genomes])
+        then:
+            noExceptionThrown()
+    }
+
+    def 'a reference in the schema that is no valid address cannot be read, which only matters to a strict run'() {
+        given:
+            touch('nextflow_schema.json', '{"allOf": [{"$ref": "#/$defs/100%"}], "properties": {"genome": {"checksum": "' + A + '"}}}')
+        expect:
+            load([:], [genome: '/r/genome.fa']).all*.expected*.hex == [A]
+        when:
+            load([unlisted: 'error'], [genome: '/r/genome.fa'])
+        then:
+            final e = thrown(ChecksumException)
+            e.message.contains("it refers to '#/\$defs/100%', which cannot be read here")
+    }
+
+    def 'a group of parameters is never ignored because the schema does not combine it'() {
+        given:
+            touch('nextflow_schema.json', schema.replace('GROUP', "{\"properties\": {\"genome\": {\"checksum\": \"${A}\"}}}"))
+        expect:
+            load([:], [genome: '/r/genome.fa', refs: [:]]).all.collectEntries { [it.source, it.expected?.hex] } == [(source): expected]
+        where:
+            schema                                                                                                         || source               | expected
+            '{"$defs": {"g": {"$defs": {"h": GROUP}}}}'                                                                    || 'params.genome'      | A
+            '{"$defs": {"g": GROUP}, "if": {"$ref": "#/$defs/g"}}'                                                         || 'params.genome'      | A
+            '{"$defs": {"g": GROUP}, "not": {"$ref": "#/$defs/g"}}'                                                        || 'params.genome'      | A
+            '{"$defs": {"a": {"$ref": "#/$defs/b"}, "b": {"allOf": [{"$ref": "#/$defs/a"}, GROUP]}}}'                       || 'params.genome'      | A
+            '{"if": GROUP}'                                                                                                || 'params.genome'      | A
+            '{"$defs": {"g": GROUP, "h": {"properties": {"refs": {"$ref": "#/$defs/g"}}}}}'                                || 'params.refs.genome' | null
+            '{"dependencies": {"refs": GROUP}}'                                                                            || 'params.genome'      | A
+            '{"$defs": {"g": GROUP}, "properties": {"refs": {"$ref": "#/$defs/g"}}}'                                       || 'params.refs.genome' | null
     }
 
     def 'a lineage path is the file that it stands for, as in the inputs of a task'() {
@@ -545,6 +651,11 @@ class ReferencesTest extends Specification {
         where:
             schema                                                                                                    || missing
             '{"properties": {"genome": {}}}'                                                                          || null
+            '{"properties": {"genome": {"type": "array", "items": {PATH}}}}'                                          || '  params.genome: /r/genome.fa'
+            '{"properties": {"refs": {"unevaluatedProperties": {PATH}}}}'                                             || '  params.refs.bed: /r/a.bed'
+            '{"properties": {"sets": {"contains": {"properties": {"fasta": {PATH}}}}}}'                               || '  params.sets.fasta: /r/x.fa, /r/y.fa'
+            '{"properties": {"sets": {"additionalItems": {"properties": {"fasta": {PATH}}}}}}'                        || '  params.sets.fasta: /r/x.fa, /r/y.fa'
+            '{"properties": {"sets": {"unevaluatedItems": {"properties": {"fasta": {PATH}}}}}}'                       || '  params.sets.fasta: /r/x.fa, /r/y.fa'
             '{"properties": {"genome": {PATH, "schema": "assets/schema_input.json"}}}'                                || null
             '{"$defs": {"f": {PATH}}, "properties": {"genome": {"$ref": "#/$defs/f"}}}'                               || '  params.genome: /r/genome.fa'
             '{"allOf": [{"properties": {"genome": {PATH}}}]}'                                                         || '  params.genome: /r/genome.fa'

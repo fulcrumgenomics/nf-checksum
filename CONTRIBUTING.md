@@ -81,7 +81,7 @@ Such a job only uses references that were verified.
 - References that only cached tasks used, since those tasks do not run again.
 - Files in a directory that its checksum file does not list.
 - A file that a pipeline falls back to when its parameter is not set. The summary lists the parameter as not set.
-- References whose parameter has no path `format` in the schema, even with `checksum.unlisted`.
+- References whose parameter has no path `format` in the schema, even with `checksum.unlisted`. It also leaves out `outdir`, and any parameter with a `schema` of its own, such as a sample sheet.
 - Anything in a stub run or with `checksum.enabled = false`, where `checksum.unlisted` is off too.
 - Files that a directory only links to, unless they are listed by a path in that directory.
 

@@ -19,12 +19,14 @@ class ParameterSchema {
     @Immutable(knownImmutableClasses = [Object, Map])
     static class Declaration {
         String name
+        List<String> groups
         Map definition
         Object value
         boolean inList
     }
 
     private static final List<String> PATH_FORMATS = ['file-path', 'directory-path', 'path', 'file-path-pattern']
+    private static final List<String> ITEMS = ['items', 'prefixItems', 'additionalItems', 'unevaluatedItems', 'contains']
 
     private final Map root
     private final Path projectDir
@@ -35,7 +37,7 @@ class ParameterSchema {
         this.root = root
         this.projectDir = projectDir
         visit(root, params)
-        unusedGroups().each { visit(it, params) }
+        visitOtherGroups(params)
     }
 
     /** The schema that the config asks for, or null when it asks for none or when there is no default one. */
@@ -96,22 +98,22 @@ class ParameterSchema {
     }
 
     @CompileDynamic
-    private void visit(Object schema, Object value, String name = '', boolean inList = false, List<Map> above = []) {
-        parts(schema).each { part ->
+    private void visit(Object schema, Object value, List<String> groups = [], boolean inList = false, List<List> above = []) {
+        final name = groups ? groups.last() : ''
+        final fresh = parts(schema).findAll { part -> !above.any { it[0].is(part) && (value == null || it[1].is(value)) } }
+        final below = above + fresh.collect { [it, value] }
+        fresh.each { part ->
             if (name) {
-                declarations << new Declaration(name, part, value, inList)
+                declarations << new Declaration(name, groups, part, value, inList)
             }
-            if (value == null && above.any { it.is(part) }) {
-                return
-            }
-            final below = above + [part]
             members(part, value).each { key, definition ->
-                visit(definition, value instanceof Map && value.containsKey(key) ? value.get(key) : null, name ? "${name}.${key}" : key, inList, below)
+                visit(definition, value instanceof Map && value.containsKey(key) ? value.get(key) : null, groups + [name ? "${name}.${key}".toString() : key], inList, below)
             }
-            if (part.items != null || part.prefixItems != null) {
+            final items = ITEMS.collect { part.get(it) }.findAll { it != null }
+            if (items) {
                 final elements = value instanceof Collection ? value : [value]
                 elements.eachWithIndex { element, index ->
-                    [part.items, part.prefixItems].each { items -> visit(items instanceof List ? items[index] : items, element, name, true, below) }
+                    items.each { visit(it instanceof List ? it[index] : it, element, groups, true, below) }
                 }
             }
         }
@@ -132,8 +134,8 @@ class ParameterSchema {
             parts(target, found)
         }
         final others = [schema.allOf, schema.anyOf, schema.oneOf].findAll { it instanceof List }.sum([])
-        final dependent = schema.dependentSchemas instanceof Map ? schema.dependentSchemas.values().toList() : []
-        [*others, schema.then, schema.else, *dependent].each { parts(it, found) }
+        final dependent = [schema.dependentSchemas, schema.dependencies].findAll { it instanceof Map }*.values().sum([])
+        [*others, schema.if, schema.then, schema.else, *dependent].each { parts(it, found) }
         found
     }
 
@@ -144,7 +146,7 @@ class ParameterSchema {
         final patterns = part.patternProperties instanceof Map ? part.patternProperties : [:]
         final keys = value instanceof Map ? value.keySet()*.toString() : []
         final matched = patterns.collectMany { pattern, definition -> keys.findAll { matches(it, pattern) }.collect { new Tuple2(it, definition) } }
-        final others = keys.findAll { key -> !named.containsKey(key) && !matched.any { it.v1 == key } }.collect { new Tuple2(it, part.additionalProperties) }
+        final others = keys.findAll { key -> !named.containsKey(key) && !matched.any { it.v1 == key } }.collectMany { key -> [part.additionalProperties, part.unevaluatedProperties].collect { new Tuple2(key, it) } }
         named.collect { name, definition -> new Tuple2(name, definition) } + matched + others
     }
 
@@ -158,33 +160,48 @@ class ParameterSchema {
         }
     }
 
-    /** Groups of parameters that the schema defines but forgets to combine. */
+    /** Follow every definition that could apply to some value, whether or not a parameter has one. */
     @CompileDynamic
-    private List<Map> unusedGroups() {
-        final targets = references(root).collect { resolve(it) }
-        [root['$defs'], root.definitions].findAll { it instanceof Map }*.values().sum([]).findAll { group -> !targets.any { it.is(group) } }
+    private void reach(Object schema, Set<Object> reached) {
+        parts(schema).findAll { reached.add(it) }.each { part ->
+            final named = [part.properties, part.patternProperties].findAll { it instanceof Map }*.values().sum([])
+            [*named, part.additionalProperties, part.unevaluatedProperties, *ITEMS.collect { part.get(it) }].flatten().each { reach(it, reached) }
+        }
+    }
+
+    /** Groups of parameters that the schema defines but never combines, starting with those that no other one refers to. */
+    @CompileDynamic
+    private void visitOtherGroups(Map params) {
+        final Set<Object> reached = Collections.newSetFromMap(new IdentityHashMap())
+        reach(root, reached)
+        final targets = nodes(root).findAll { it['$ref'] instanceof String }.collect { resolve(it['$ref']) }
+        final groups = nodes(root).collectMany { [it['$defs'], it.definitions] }.findAll { it instanceof Map }*.values().sum([]).findAll { it instanceof Map }
+        final (used, unused) = groups.split { group -> targets.any { it.is(group) } }
+        [*unused, *used].findAll { !reached.any { other -> other.is(it) } }.each { group ->
+            if (!reached.contains(group)) {
+                reach(group, reached)
+                visit(group, params)
+            }
+        }
     }
 
     @CompileDynamic
-    private static Set<String> references(Object node) {
-        final Set<String> found = []
-        if (node instanceof Map) {
-            if (node['$ref'] instanceof String) {
-                found << node['$ref']
-            }
-            node.values().each { found.addAll(references(it)) }
-        }
-        else if (node instanceof List) {
-            node.each { found.addAll(references(it)) }
-        }
-        found
+    private static List<Map> nodes(Object json) {
+        final below = json instanceof Map ? json.values() : json instanceof List ? json : []
+        (json instanceof Map ? [json] : []) + below.collectMany { nodes(it) }
     }
 
     private Object resolve(String reference) {
         if (reference != '#' && !reference.startsWith('#/')) {
             return null
         }
-        final pointer = URLDecoder.decode(reference.substring(1).replace('+', '%2B'), 'UTF-8')
+        final String pointer
+        try {
+            pointer = URLDecoder.decode(reference.substring(1).replace('+', '%2B'), 'UTF-8')
+        }
+        catch (IllegalArgumentException e) {
+            return null
+        }
         pointer.tokenize('/').inject((Object) root) { Object node, String token ->
             final key = token.replace('~1', '/').replace('~0', '~')
             node instanceof Map ? node.get(key) : node instanceof List && key.isInteger() ? ((List) node)[key as int] : null
