@@ -97,7 +97,7 @@ class ChecksumReport {
             case Status.NOT_SET:
                 return 'its parameter is not set, so nothing was checked'
             case Status.SKIPPED:
-                return 'skipped, because its checksum is false'
+                return 'skipped, check turned off'
             default:
                 return 'not used by any task, so not checked'
         }

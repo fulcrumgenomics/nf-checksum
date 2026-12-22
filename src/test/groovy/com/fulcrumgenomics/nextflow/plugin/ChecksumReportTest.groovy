@@ -41,12 +41,12 @@ class ChecksumReportTest extends Specification {
                   ✘ 3                                  md5:aaaaaaaaaaaa  mismatched, computed bbbbbbbbbbbb
                   ↺ dbsnp.vcf                          md5:aaaaaaaaaaaa  only used by cached tasks, so not checked in this run
                   - cosmic.vcf                         md5:aaaaaaaaaaaa  not used by any task, so not checked
-                  - bait.bed                                             skipped, because its checksum is false'''.stripIndent()
+                  - bait.bed                                             skipped, check turned off'''.stripIndent()
     }
 
     def 'a path without a file name is in the summary as it is'() {
         expect:
-            new ChecksumReport([reference('/', 'params.outdir', Status.SKIPPED)], 'happy_euler').toSummary(false).readLines().last() == '  - /    skipped, because its checksum is false'
+            new ChecksumReport([reference('/', 'params.outdir', Status.SKIPPED)], 'happy_euler').toSummary(false).readLines().last() == '  - /    skipped, check turned off'
     }
 
     def 'the summary is colored only on request'() {
