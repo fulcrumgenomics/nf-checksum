@@ -19,9 +19,7 @@ Add the plugin to your Nextflow config, and give the checksum of a reference par
 ```nextflow
 plugins { id 'nf-checksum' }
 
-checksum {
-    params.genome = 'sha256:88de5c0293a5ab14cb14befc750572ee773f21061e5a34d87727dcfd394f36a2'
-}
+checksum.params.genome = 'sha256:88de5c0293a5ab14cb14befc750572ee773f21061e5a34d87727dcfd394f36a2'
 ```
 
 Now no task can take `params.genome` as a `path` input until the file is verified.
@@ -100,7 +98,7 @@ Reference checksums: 1 mismatched
 
 ## Changing a Reference
 
-A new reference needs a new checksum, so give each reference its own checksum parameter as above.
+A new reference needs a new checksum, so give each one its own checksum parameter as above.
 
 Then change the two together:
 
@@ -122,6 +120,8 @@ To use a different reference on purpose, change its checksum too: --genome_check
 ```
 
 To skip the check for one run, use `--genome_checksum false`.
+
+In your own config file (`-c`), set `checksum.params.genome`, not `params.genome_checksum`.
 
 #### Switching Between References
 
@@ -221,7 +221,7 @@ process {
 }
 ```
 
-If jobs wait a long time in your queue, set `executor = 'local'` there to run each check beside Nextflow.
+If jobs wait long in your queue, set `executor = 'local'` to run each check beside Nextflow.
 
 A small file can wait behind large ones, so raise `maxForks` if your cluster has room for more jobs.
 
@@ -242,6 +242,10 @@ checksum {
     stream    = true                   // Stream files from S3 on AWS Batch, not via disk
 }
 ```
+
+Write `checksum.params.genome = ...` in full, rather than inside `checksum { }`.
+
+There, Nextflow's older parser would set the pipeline's own `params.genome` and check nothing.
 
 Checksums can be `md5`, `sha1`, `sha224`, `sha256`, `sha384`, `sha512`, or `b2` (BLAKE2b).
 
