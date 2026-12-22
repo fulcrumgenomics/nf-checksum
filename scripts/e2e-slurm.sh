@@ -67,7 +67,7 @@ process {
     executor = 'slurm'
     clusterOptions = '${ACCOUNT:+--account=$ACCOUNT}'
     cpus = 1
-    memory = '1 GB'
+    memory = '4 GB'
     time = '15m'
     $extra
     withName: 'NF_CHECKSUM' { cpus = 4 }
