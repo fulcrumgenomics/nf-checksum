@@ -231,7 +231,7 @@ class PipelineTest extends Specification {
             final result = run('', [], [:], script)
         then:
             result.exit != 0
-            result.output.contains("Check script '${script}' at line: 3")
+            dir.resolve(result.output.find(/Check script '(.+)' at line: 3/) { it[1] }).toRealPath() == script.toRealPath()
     }
 
     def 'a check that cannot run fails the run, even when the pipeline ignores errors'() {
