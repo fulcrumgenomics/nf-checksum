@@ -2,6 +2,7 @@ package com.fulcrumgenomics.nextflow.plugin
 
 import groovy.transform.CompileStatic
 import groovy.util.logging.Slf4j
+import nextflow.Session
 import nextflow.SysEnv
 import nextflow.file.FileHelper
 import nextflow.file.FileHolder
@@ -17,6 +18,10 @@ import java.nio.file.Path
 @CompileStatic
 class References {
 
+    private static final Map<Session, References> STARTED = new WeakHashMap<>()
+    private static final Map<Session, Map<Path, Digest>> ANSWERS = new WeakHashMap<>()
+    private static final Set<Session> SETTLED = Collections.newSetFromMap(new WeakHashMap<Session, Boolean>())
+
     private final Map<String, Reference> byKey = new LinkedHashMap<>()
     private final Map<String, Set<Reference>> byLocation = new HashMap<>()
     private final Map<String, String> settings = new HashMap<>()
@@ -24,14 +29,14 @@ class References {
     final List<String> warnings = []
 
     /** Collect the references from the config and the schema, where the config wins for a parameter that is in both. */
-    static References load(ChecksumConfig config, Map params, Path projectDir) {
+    static References load(ChecksumConfig config, Map params, Path projectDir, boolean needsFiles = true, boolean needsParams = true) {
         final references = new References()
         final schema = ParameterSchema.read(config, params, projectDir)
         schema?.unread?.each { references.warnings << "The parameter schema refers to '${it}', which cannot be read here, so a checksum in it is ignored".toString() }
         final declared = schema?.names ?: Collections.<String> emptySet()
         final specs = (schema?.checksums ?: [:]) + config.params
         specs.each { name, spec ->
-            final value = paramValue(params, name, declared)
+            final value = paramValue(params, name, needsParams ? declared : specs.keySet())
             final source = "params.${name}".toString()
             if (!value) {
                 references.byKey["${source} is not set".toString()] = new Reference(null, null, source, Reference.Status.NOT_SET)
@@ -45,7 +50,7 @@ class References {
                 throw new ChecksumException("The checksum for the parameter '${name}' is not set; give its checksum, or false to skip the check")
             }
             references.settings[source] = optionOrSetting(name, spec.toString(), params)
-            references.add(located(source) { toPath(value, name) }, spec.toString(), source)
+            references.add(located(source) { toPath(value, name) }, spec.toString(), source, needsFiles)
         }
         config.files.each { file, spec ->
             if (isOff(spec)) {
@@ -57,16 +62,16 @@ class References {
                 throw new ChecksumException("The checksum for ${file} is not set; give its checksum, or false to skip the check${hint}")
             }
             final path = pathOf(file)
-            if (!Files.exists(path)) {
+            if (needsFiles && !Files.exists(path)) {
                 throw new ChecksumException("There is a checksum for ${file}, but there is no such file")
             }
-            references.add(path, spec.toString(), 'files')
+            references.add(path, spec.toString(), 'files', needsFiles)
         }
         config.manifests.each { location ->
             final path = pathOf(location).toAbsolutePath()
             final sums = SumsFile.read(path)
             final files = sums.entries.collectEntries { file, digest -> [listed(path.parent, file), digest] } as Map<Path, Digest>
-            final missing = files.keySet().toList().parallelStream().filter { Path file -> !Files.exists(file) }.toList()
+            final missing = needsFiles ? files.keySet().toList().parallelStream().filter { Path file -> !Files.exists(file) }.toList() : []
             if (missing) {
                 final more = missing.size() > 1 ? " (and ${missing.size() - 1} more)" : ''
                 throw new ChecksumException("The checksum file ${path.toUriString()} lists ${missing.first().toUriString()}, but there is no such file${more}")
@@ -74,6 +79,48 @@ class References {
             files.each { file, digest -> references.add(file, digest, path.toUriString()) }
         }
         references
+    }
+
+    /** The references that the check uses, read once the script has run, since it may change parameters and files. */
+    static synchronized References start(Session session) {
+        final references = read(session, true)
+        ANSWERS.remove(session)?.each { path, answer -> confirm(path, answer, references.expected(path)) }
+        STARTED[session] = references
+        references
+    }
+
+    /** The script has run, but nothing is checked, so read the references only if the pipeline asks about them. */
+    static synchronized void settle(Session session) {
+        SETTLED.add(session)
+        if (ANSWERS.containsKey(session)) {
+            start(session)
+        }
+    }
+
+    /** The digest that a file is expected to have, or null, which has to stay true until the script has run. */
+    static synchronized Digest expected(Session session, Path path) {
+        if (STARTED.containsKey(session) || session in SETTLED) {
+            return (STARTED[session] ?: start(session)).expected(path)
+        }
+        final digest = read(session, false).expected(path)
+        final answers = ANSWERS.computeIfAbsent(session) { new HashMap<Path, Digest>() }
+        if (answers.containsKey(path)) {
+            confirm(path, answers[path], digest)
+        }
+        answers[path] = digest
+        digest
+    }
+
+    private static void confirm(Path path, Digest before, Digest now) {
+        if (before != now) {
+            throw new ChecksumException("A parameter or a file with checksums changed after the pipeline called expectedChecksum for ${path.toUriString()}, which gave ${before ?: 'no checksum'} and would now give ${now ?: 'no checksum'}; call it after the change")
+        }
+    }
+
+    /** While the script runs, it may still have to set a parameter or to fetch a file. */
+    private static References read(Session session, boolean hasRun) {
+        final config = new ChecksumConfig((session.config.checksum ?: [:]) as Map)
+        load(config, session.params.toPlainMap(), session.baseDir, hasRun && config.enabled && !session.stubRun, hasRun)
     }
 
     Collection<Reference> getAll() {
@@ -95,18 +142,35 @@ class References {
         used
     }
 
+    /** The digest that the check expects of this one file, or null when it expects none. */
+    Digest expected(Path given) {
+        final path = unambiguous(given, 'expectedChecksum')
+        final used = usedBy([new FileHolder(path)])
+        final own = used.findAll { locations(it.path).intersect(locations(path)) }
+        if (used && !own) {
+            throw new ChecksumException("expectedChecksum needs one file, but it was given a directory that has checksums for files in it: ${path.toUriString()}")
+        }
+        final longest = own.max { it.expected.hex.length() }
+        final other = own.find { it.expected != longest.expected && it.expected.algorithm == longest.expected.algorithm }
+        if (other != null) {
+            throw new ChecksumException("Two different checksums for ${path.toUriString()}: ${longest.expected} from ${longest.setting} and ${other.expected} from ${other.setting}")
+        }
+        longest?.expected
+    }
+
     /** What a user changes to expect another checksum for the parameter that gives this reference, if there is one. */
     String settingFor(Reference reference) {
         settings[reference.source.tokenize(' ').first()]
     }
 
-    void add(Path path, String spec, String source) {
+    void add(Path path, String spec, String source, boolean needsFiles = true) {
         if (Digest.isDigest(spec)) {
             add(path, located(source) { Digest.parse(spec) }, source)
             return
         }
         final sums = located(source) { SumsFile.read(pathOf(spec)) }
-        if (Files.isDirectory(path)) {
+        final isAbsentDirectory = !needsFiles && !Files.exists(path) && !sums.lists(path.fileName.toString())
+        if (Files.isDirectory(path) || isAbsentDirectory) {
             covered.addAll(locations(path))
             sums.entries.each { file, digest ->
                 final entry = listed(path, file)
@@ -323,16 +387,25 @@ class References {
         map.keySet()*.toString().findAll { name.startsWith("${it}.") }.findResult([]) { String key -> valuesAt(map.get(key), name.substring(key.length() + 1)) ?: null }
     }
 
-    private static Path toPath(Object value, String name) {
+    /** The path that a value stands for, or null when it is not exactly one. */
+    static Path onePath(Object value) {
         if (value instanceof Path) {
             return pathOf(value)
         }
-        if (value instanceof CharSequence) {
+        if (value instanceof CharSequence && value) {
             final path = pathOf(value)
-            if (!FilePatternSplitter.GLOB.parse(value.toString()).isPattern() || Files.exists(path)) {
+            if (!FilePatternSplitter.glob().parse(value.toString()).isPattern() || Files.exists(path)) {
                 return path
             }
         }
-        throw new ChecksumException("There is a checksum for the parameter '${name}', but its value is not one path: ${value}")
+        null
+    }
+
+    private static Path toPath(Object value, String name) {
+        final path = onePath(value)
+        if (path == null) {
+            throw new ChecksumException("There is a checksum for the parameter '${name}', but its value is not one path: ${value}")
+        }
+        path
     }
 }

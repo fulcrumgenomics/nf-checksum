@@ -61,10 +61,11 @@ make install
 
 ## How It Works
 
-1. `ChecksumObserver` follows the run. It loads the expected checksums when the workflow starts and writes the summary when it ends.
+1. `ChecksumObserver` follows the run. It loads the expected checksums before the first task and writes the summary when the run ends.
 2. `ChecksumLaunchGate` is a Nextflow `TaskCacheStrategy`, the extension point that decides whether each task is resumed or launched. It leaves that decision to the default strategy, but passes each launch to the `Verifier`.
 3. `Verifier` compares the inputs of the task with the expected files. It launches the task at once, or holds it and requests a check.
 4. `ChecksumProcess` adds the process in `src/main/resources/nf-checksum/main.nf` to the run at the first request.
+5. The class `ChecksumFunctions` has the function `expectedChecksum`, which a pipeline can call before the check starts, but not from a task, which has its own path for each file. The checksums are read again for each call until the script has run, and once more for the check. The run stops if an earlier answer is no longer true by then.
 
 Held tasks wait before submission rather than before publication, for two reasons.
 They take up no slots in the queue, so they can never block the check they wait for.

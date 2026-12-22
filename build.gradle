@@ -20,6 +20,7 @@ nextflowPlugin {
     className = 'com.fulcrumgenomics.nextflow.plugin.ChecksumPlugin'
     extensionPoints = [
         'com.fulcrumgenomics.nextflow.plugin.ChecksumConfig',
+        'com.fulcrumgenomics.nextflow.plugin.ChecksumFunctions',
         'com.fulcrumgenomics.nextflow.plugin.ChecksumLaunchGate',
         'com.fulcrumgenomics.nextflow.plugin.ChecksumObserverFactory'
     ]

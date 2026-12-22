@@ -77,12 +77,12 @@ class ChecksumObserver implements TraceObserverV2 {
                 throw failure
             }
             if (process == null) {
+                References.settle(session)
                 return
             }
-            final params = session.params.toPlainMap()
-            references = References.load(config, params, session.baseDir)
+            references = References.start(session)
             references.warnings.each { log.warn it }
-            references.reportUnlisted(config, params, session.baseDir)
+            references.reportUnlisted(config, session.params.toPlainMap(), session.baseDir)
             if (!references.empty) {
                 verifier = new Verifier(session, process, references)
                 VERIFIERS.put(session, verifier)
@@ -134,7 +134,7 @@ class ChecksumObserver implements TraceObserverV2 {
             body.run()
         }
         catch (Throwable e) {
-            final String message = e instanceof ChecksumException ? e.message : "Could not verify reference checksums: ${e.message ?: e.class.simpleName}"
+            final message = ChecksumException.of(e).message
             log.error message
             log.debug message, e
             session.abort(new ChecksumException(message, e))
