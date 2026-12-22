@@ -234,7 +234,7 @@ class References {
         final unlisted = schema == null ? [:] : unlisted(schema, config)
         if (unlisted && isError) {
             final lines = unlisted.collect { name, values -> "  params.${name}: ${values.collect { it instanceof Path ? it.toUriString() : it }.join(', ')}" }
-            throw new ChecksumException("Path parameters without a checksum, so their files may be used without a check:\n${lines.join('\n')}\nGive each its checksum in checksum.params, or false to skip the check")
+            throw new ChecksumException("Path parameters without a checksum, so their files may be used without a check:\n${lines.join('\n')}\nGive each its checksum in checksum.params or in a file of checksum.manifests, or set it to false in checksum.params to skip the check")
         }
         if (unlisted) {
             log.warn "No checksum for these path parameters: ${unlisted.keySet().join(', ')}"

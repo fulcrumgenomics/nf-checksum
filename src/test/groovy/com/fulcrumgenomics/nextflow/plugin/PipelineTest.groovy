@@ -462,7 +462,7 @@ class PipelineTest extends Specification {
             !result.hung
             result.tasks.empty
             !result.output.contains('Submitted process')
-            result.output.contains("ERROR ~ Path parameters without a checksum, so their files may be used without a check:\n  params.annotations: ${dir}/refs/vep\nGive each its checksum in checksum.params, or false to skip the check\n")
+            result.output.contains("ERROR ~ Path parameters without a checksum, so their files may be used without a check:\n  params.annotations: ${dir}/refs/vep\nGive each its checksum in checksum.params or in a file of checksum.manifests, or set it to false in checksum.params to skip the check\n")
             !result.output.contains('params.genome')
         where:
             args << [[], ['-preview']]
