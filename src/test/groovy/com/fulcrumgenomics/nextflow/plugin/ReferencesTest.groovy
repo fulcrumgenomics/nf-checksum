@@ -290,6 +290,21 @@ class ReferencesTest extends Specification {
             ''                           | [genomes: ['c.d': A]]                             || ['/r/cd.fa': A]
     }
 
+    def 'a checksum that the older parser loses comes with advice'() {
+        given:
+            SysEnv.push([NXF_SYNTAX_PARSER: parser])
+        when:
+            load([files: ['/r/genome.fa': null]], [:])
+        then:
+            final e = thrown(ChecksumException)
+            e.message.startsWith('The checksum for /r/genome.fa is not set; give its checksum, or false to skip the check')
+            e.message.contains('.toString()') == (parser == 'v1')
+        cleanup:
+            SysEnv.pop()
+        where:
+            parser << ['v1', 'v2']
+    }
+
     def 'a setting for one group says nothing about another whose name only starts the same'() {
         given:
             touch('nextflow_schema.json', '{"properties": {"genomes": {"additionalProperties": {"properties": {"fasta": {"format": "path"}}}}}}')

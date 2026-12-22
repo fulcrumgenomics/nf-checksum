@@ -2,6 +2,7 @@ package com.fulcrumgenomics.nextflow.plugin
 
 import groovy.transform.CompileStatic
 import groovy.util.logging.Slf4j
+import nextflow.SysEnv
 import nextflow.file.FileHelper
 import nextflow.file.FileHolder
 import nextflow.file.FilePatternSplitter
@@ -52,7 +53,8 @@ class References {
                 return
             }
             if (!spec) {
-                throw new ChecksumException("The checksum for ${file} is not set; give its checksum, or false to skip the check")
+                final hint = SysEnv.get('NXF_SYNTAX_PARSER') == 'v1' ? ". With NXF_SYNTAX_PARSER=v1, Nextflow loses it if the path has a variable in it, unless the path is written as (\"...\".toString())" : ''
+                throw new ChecksumException("The checksum for ${file} is not set; give its checksum, or false to skip the check${hint}")
             }
             final path = pathOf(file)
             if (!Files.exists(path)) {
