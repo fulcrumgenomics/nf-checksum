@@ -4,7 +4,6 @@ import com.fulcrumgenomics.nextflow.plugin.Reference.Status
 import groovy.transform.CompileStatic
 import groovy.transform.TupleConstructor
 import groovy.util.logging.Slf4j
-import nextflow.file.FileHelper
 
 import java.nio.file.Files
 
@@ -56,7 +55,7 @@ class ChecksumReport {
 
     void write(String location) {
         try {
-            final path = FileHelper.asPath(location).toAbsolutePath()
+            final path = References.pathOf(location).toAbsolutePath()
             Files.createDirectories(path.parent)
             path.text = toTsv()
         }

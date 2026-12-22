@@ -1,12 +1,10 @@
 package com.fulcrumgenomics.nextflow.plugin
 
-import groovy.json.JsonException
-import groovy.json.JsonSlurper
-import groovy.transform.CompileDynamic
 import groovy.transform.CompileStatic
 import nextflow.file.FileHelper
 import nextflow.file.FileHolder
 import nextflow.file.FilePatternSplitter
+import nextflow.file.LogicalDataPath
 
 import java.nio.file.FileSystems
 import java.nio.file.Files
@@ -19,13 +17,17 @@ class References {
     private final Map<String, Reference> byKey = new LinkedHashMap<>()
     private final Map<String, Set<Reference>> byLocation = new HashMap<>()
     private final Map<String, String> settings = new HashMap<>()
+    final List<String> warnings = []
 
     /** Collect the references from the config and the schema, where the config wins for a parameter that is in both. */
     static References load(ChecksumConfig config, Map params, Path projectDir) {
         final references = new References()
-        final specs = schemaSpecs(config, projectDir) + config.params
+        final schema = ParameterSchema.read(config, params, projectDir)
+        schema?.unread?.each { references.warnings << "The parameter schema refers to '${it}', which cannot be read here, so a checksum in it is ignored".toString() }
+        final declared = schema?.names ?: Collections.<String> emptySet()
+        final specs = (schema?.checksums ?: [:]) + config.params
         specs.each { name, spec ->
-            final value = paramValue(params, name)
+            final value = paramValue(params, name, declared)
             final source = "params.${name}".toString()
             if (!value) {
                 references.byKey["${source} is not set".toString()] = new Reference(null, null, source, Reference.Status.NOT_SET)
@@ -49,14 +51,14 @@ class References {
             if (!spec) {
                 throw new ChecksumException("The checksum for ${file} is not set; give its checksum, or false to skip the check")
             }
-            final path = FileHelper.asPath(file)
+            final path = pathOf(file)
             if (!Files.exists(path)) {
                 throw new ChecksumException("There is a checksum for ${file}, but there is no such file")
             }
             references.add(path, spec.toString(), 'files')
         }
         config.manifests.each { location ->
-            final path = FileHelper.asPath(location).toAbsolutePath()
+            final path = pathOf(location).toAbsolutePath()
             final sums = SumsFile.read(path)
             final files = sums.entries.collectEntries { file, digest -> [listed(path.parent, file), digest] } as Map<Path, Digest>
             final missing = files.keySet().toList().parallelStream().filter { Path file -> !Files.exists(file) }.toList()
@@ -98,7 +100,7 @@ class References {
             add(path, located(source) { Digest.parse(spec) }, source)
             return
         }
-        final sums = located(source) { SumsFile.read(FileHelper.asPath(spec)) }
+        final sums = located(source) { SumsFile.read(pathOf(spec)) }
         if (Files.isDirectory(path)) {
             sums.entries.each { file, digest ->
                 final entry = listed(path, file)
@@ -136,7 +138,7 @@ class References {
 
     private void skip(Object value, String source) {
         if (value instanceof Path || value instanceof CharSequence) {
-            final reference = new Reference(value instanceof Path ? value : FileHelper.asPath(value.toString()), null, source, Reference.Status.SKIPPED)
+            final reference = new Reference(pathOf(value), null, source, Reference.Status.SKIPPED)
             byKey["${reference.uri} skipped by ${source}".toString()] = reference
         }
     }
@@ -213,10 +215,23 @@ class References {
         spec != null && spec.toString() == 'false'
     }
 
-    private static Object paramValue(Map params, String name) {
+    /** The path as Nextflow's `file()` and the inputs of a task have it. */
+    static Path pathOf(Object value) {
+        final path = value instanceof Path ? value : FileHelper.asPath(value.toString())
+        if (path instanceof LogicalDataPath) {
+            return path.toTargetPath()
+        }
+        final root = path.absolute ? null : FileHelper.fileRootDir()
+        root == null ? path : root.resolve(path.toString())
+    }
+
+    private static Object paramValue(Map params, String name, Set<String> declared) {
         Object value = params
-        name.tokenize('.').each { key ->
+        for (String key : name.tokenize('.')) {
             if (!(value instanceof Map) || !((Map) value).containsKey(key)) {
+                if (name in declared) {
+                    return null
+                }
                 throw new ChecksumException("There is a checksum for the parameter '${name}', but the pipeline has no such parameter")
             }
             value = ((Map) value).get(key)
@@ -226,58 +241,14 @@ class References {
 
     private static Path toPath(Object value, String name) {
         if (value instanceof Path) {
-            return value
+            return pathOf(value)
         }
         if (value instanceof CharSequence) {
-            final path = FileHelper.asPath(value.toString())
+            final path = pathOf(value)
             if (!FilePatternSplitter.GLOB.parse(value.toString()).isPattern() || Files.exists(path)) {
                 return path
             }
         }
         throw new ChecksumException("There is a checksum for the parameter '${name}', but its value is not one path: ${value}")
-    }
-
-    private static Map<String, Object> schemaSpecs(ChecksumConfig config, Path projectDir) {
-        if (config.schema == false || projectDir == null) {
-            return [:]
-        }
-        final path = projectDir.resolve(config.schema.toString())
-        if (!Files.exists(path)) {
-            if (config.schema == ChecksumConfig.DEFAULT_SCHEMA) {
-                return [:]
-            }
-            throw new ChecksumException("The parameter schema does not exist: ${path.toUriString()}")
-        }
-        try {
-            schemaProperties(new JsonSlurper().parse(Files.readAllBytes(path))).collectEntries { name, spec ->
-                [name, isOff(spec) || Digest.isDigest(spec.toString()) ? spec : projectDir.resolve(spec.toString().replace('${projectDir}/', '')).toUriString()]
-            }
-        }
-        catch (JsonException e) {
-            throw new ChecksumException("Could not parse the parameter schema ${path.toUriString()}: ${e.message}", e)
-        }
-    }
-
-    @CompileDynamic
-    private static Map<String, Object> schemaProperties(Object schema, String prefix = '') {
-        if (!(schema instanceof Map)) {
-            return [:]
-        }
-        final Map<String, Object> specs = [:]
-        [schema['$defs'], schema.definitions].findAll { it instanceof Map }.each { groups ->
-            groups.values().each { group -> specs.putAll(schemaProperties(group, prefix)) }
-        }
-        if (schema.properties instanceof Map) {
-            schema.properties.each { name, property ->
-                if (property instanceof Map && property.containsKey('checksum')) {
-                    if (!(property.checksum instanceof String || property.checksum == false)) {
-                        throw new ChecksumException("The checksum of '${prefix}${name}' in the parameter schema must be text or false, but it is: ${property.checksum}")
-                    }
-                    specs[prefix + name] = property.checksum
-                }
-                specs.putAll(schemaProperties(property, "${prefix}${name}."))
-            }
-        }
-        specs
     }
 }

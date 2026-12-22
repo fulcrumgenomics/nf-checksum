@@ -80,6 +80,7 @@ class ChecksumObserver implements TraceObserverV2 {
                 return
             }
             references = References.load(config, session.params, session.baseDir)
+            references.warnings.each { log.warn it }
             if (!references.empty) {
                 verifier = new Verifier(session, process, references)
                 VERIFIERS.put(session, verifier)

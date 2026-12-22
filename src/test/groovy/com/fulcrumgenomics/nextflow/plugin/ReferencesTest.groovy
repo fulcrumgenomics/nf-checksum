@@ -2,7 +2,9 @@ package com.fulcrumgenomics.nextflow.plugin
 
 import com.sun.net.httpserver.HttpServer
 import nextflow.file.FileHelper
+import nextflow.SysEnv
 import nextflow.file.FileHolder
+import nextflow.file.LogicalDataPath
 import spock.lang.Specification
 import spock.lang.TempDir
 
@@ -146,6 +148,89 @@ class ReferencesTest extends Specification {
         expect:
             load([params: [genome: B, dbsnp: false]], params).all.collectEntries { [it.name, it.expected?.hex] } == ['genome.fa': B, 'dbsnp.vcf': null, 'info.txt': B, 'n.bed': B, t: B]
             load([schema: false], params).empty
+    }
+
+    def 'a checksum is found in every part of the schema that applies to a parameter'() {
+        given:
+            touch('nextflow_schema.json', schema.replace('SUM', "\"checksum\": \"${A}\""))
+            final genome = touch('genome.fa').toString()
+        expect:
+            load([:], [genome: genome, refs: [genome: genome]]).all.collectEntries { [it.source, it.expected?.hex] } == [(source): A]
+        where:
+            schema                                                                                                               || source
+            '{"properties": {"genome": {SUM}}}'                                                                                  || 'params.genome'
+            '{"definitions": {"io": {"properties": {"genome": {SUM}}}}}'                                                         || 'params.genome'
+            '{"$defs": {"io": {"properties": {"genome": {SUM}}}}, "allOf": [{"$ref": "#/$defs/io"}]}'                            || 'params.genome'
+            '{"$defs": {"a/b": {"properties": {"genome": {SUM}}}}, "allOf": [{"$ref": "#/%24defs/a~1b"}]}'                       || 'params.genome'
+            '{"allOf": [{"properties": {"genome": {SUM}}}]}'                                                                     || 'params.genome'
+            '{"anyOf": [{"oneOf": [{"properties": {"genome": {SUM}}}]}]}'                                                        || 'params.genome'
+            '{"if": {}, "then": {"properties": {"genome": {SUM}}}}'                                                              || 'params.genome'
+            '{"if": {}, "else": {"properties": {"genome": {SUM}}}}'                                                              || 'params.genome'
+            '{"dependentSchemas": {"refs": {"properties": {"genome": {SUM}}}}}'                                                  || 'params.genome'
+            '{"$defs": {"hg38": {SUM}}, "properties": {"genome": {"$ref": "#/$defs/hg38"}}}'                                     || 'params.genome'
+            '{"properties": {"genome": {"allOf": [{SUM}]}}}'                                                                     || 'params.genome'
+            '{"$defs": {"refs": {"properties": {"genome": {SUM}}}}, "properties": {"refs": {"$ref": "#/$defs/refs"}}}'           || 'params.refs.genome'
+            '{"properties": {"refs": {"patternProperties": {"^gen": {SUM}}}}}'                                                   || 'params.refs.genome'
+            '{"properties": {"refs": {"properties": {"bed": {}}, "additionalProperties": {SUM}}}}'                               || 'params.refs.genome'
+            '{"$defs": {"n": {"properties": {"genome": {SUM}, "refs": {"$ref": "#/$defs/n"}}}}, "properties": {"refs": {"$ref": "#/$defs/n"}}}' || 'params.refs.genome'
+    }
+
+    def 'a schema part that cannot be read is reported, since a checksum in it would be ignored'() {
+        given:
+            touch('nextflow_schema.json', "{\"properties\": {\"genome\": {\"\$ref\": \"${ref}\"}}}")
+        expect:
+            load([:], [genome: '/r/genome.fa']).warnings == ["The parameter schema refers to '${ref}', which cannot be read here, so a checksum in it is ignored".toString()]
+        where:
+            ref << ['other.json#/genome', '#/$defs/nope', '#anchor']
+    }
+
+    def 'a checksum in the schema that cannot apply is an error'() {
+        given:
+            touch('nextflow_schema.json', schema)
+        when:
+            load([:], [genome: '/r/genome.fa', beds: ['/r/a.bed'], sets: [[bed: '/r/a.bed']]])
+        then:
+            final e = thrown(ChecksumException)
+            e.message.startsWith(reason)
+        where:
+            schema                                                                                                              || reason
+            '{"properties": {"beds": {"items": {"checksum": false}}}}'                                                          || "The checksum of 'beds' in the parameter schema is for the files of a list"
+            '{"properties": {"sets": {"items": {"properties": {"bed": {"checksum": "' + A + '"}}}}}}'                           || "The checksum of 'sets.bed' in the parameter schema is for the files of a list"
+            '{"allOf": [{"properties": {"genome": {"checksum": "' + A + '"}}}, {"properties": {"genome": {"checksum": false}}}]}' || "The parameter 'genome' has two different checksums in the parameter schema"
+            '["genome"]'                                                                                                        || 'The parameter schema is not a JSON object'
+    }
+
+    def 'a parameter that only the schema has is not set, whether its checksum is in the schema or the config'() {
+        given:
+            touch('nextflow_schema.json', '{"properties": {"genome": {"checksum": "' + A + '"}, "outdir": {}}}')
+        expect:
+            load([params: [outdir: false]], [:]).all.collectEntries { [it.source, it.status.name()] } == ['params.genome': 'NOT_SET', 'params.outdir': 'NOT_SET']
+    }
+
+    def 'a relative path is found where nextflow finds it'() {
+        given:
+            final genome = touch('root/refs/genome.fa')
+            touch('root/refs/genome.sha256', "${A}  genome.fa\n")
+            SysEnv.push([NXF_FILE_ROOT: "${dir}/root".toString()])
+        expect:
+            load(config, params).all*.path == [genome]
+        cleanup:
+            SysEnv.pop()
+        where:
+            config                                          | params
+            [params: [genome: A]]                           | [genome: 'refs/genome.fa']
+            [params: [genome: A]]                           | [genome: Path.of('refs/genome.fa')]
+            [params: [genome: 'refs/genome.sha256']]        | [genome: 'refs/genome.fa']
+            [files: ['refs/genome.fa': A]]                  | [:]
+            [manifests: 'refs/genome.sha256']               | [:]
+    }
+
+    def 'a lineage path is the file that it stands for, as in the inputs of a task'() {
+        given:
+            final genome = touch('genome.fa')
+            final lineage = Stub(Path, additionalInterfaces: [LogicalDataPath]) { toTargetPath() >> genome }
+        expect:
+            used(load([params: [genome: A]], [genome: lineage]), genome) == ['genome.fa']
     }
 
     def 'a schema that is missing is an error only when it was asked for'() {
