@@ -44,6 +44,11 @@ class ChecksumReportTest extends Specification {
                   - bait.bed                                             skipped, because its checksum is false'''.stripIndent()
     }
 
+    def 'a path without a file name is in the summary as it is'() {
+        expect:
+            new ChecksumReport([reference('/', 'params.outdir', Status.SKIPPED)], 'happy_euler').toSummary(false).readLines().last() == '  - /    skipped, because its checksum is false'
+    }
+
     def 'the summary is colored only on request'() {
         expect:
             new ChecksumReport(REFERENCES.take(1), 'happy_euler').toSummary(true).contains('\u001B[32m✔ genome.fa')

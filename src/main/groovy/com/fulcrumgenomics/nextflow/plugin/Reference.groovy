@@ -23,6 +23,7 @@ class Reference {
     }
 
     final Path path
+    final String uri
     final Digest expected
     final String source
     volatile Status status
@@ -31,7 +32,17 @@ class Reference {
 
     Reference(Path path, Digest expected, String source, Status status = Status.NOT_USED) {
         this.path = path
+        this.uri = path == null ? '' : path.toUriString()
         this.expected = expected
+        this.source = source
+        this.status = status
+    }
+
+    /** One that is never read, and so needs no path, since the path of a remote file needs a plugin. */
+    Reference(String uri, String source, Status status) {
+        this.path = null
+        this.uri = uri
+        this.expected = null
         this.source = source
         this.status = status
     }
@@ -62,10 +73,6 @@ class Reference {
     }
 
     String getName() {
-        path == null ? source : path.fileName.toString()
-    }
-
-    String getUri() {
-        path == null ? '' : path.toUriString()
+        path?.fileName?.toString() ?: uri ?: source
     }
 }

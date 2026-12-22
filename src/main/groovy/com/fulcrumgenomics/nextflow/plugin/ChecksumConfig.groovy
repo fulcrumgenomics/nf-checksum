@@ -32,6 +32,10 @@ class ChecksumConfig implements ConfigScope {
     final Object schema
 
     @ConfigOption
+    @Description('Whether path parameters in the schema without a checksum cause a warning (`warn`), stop the run (`error`) or are ignored (`false`) (default: `warn`).')
+    final String unlisted
+
+    @ConfigOption
     @Description('Where to write a tab-separated report of every configured reference (default: no report).')
     final String report
 
@@ -49,6 +53,7 @@ class ChecksumConfig implements ConfigScope {
         this.files = checksums(opts, 'files', 'paths').collectEntries { path, spec -> [path.toString(), spec] }
         this.manifests = locations(opts)
         this.schema = opts.schema == null ? DEFAULT_SCHEMA : opts.schema
+        this.unlisted = unlisted(opts)
         this.report = opts.report?.toString()
         this.stream = flag(opts, 'stream')
     }
@@ -59,6 +64,14 @@ class ChecksumConfig implements ConfigScope {
             throw new ChecksumException("The setting checksum.${name} must be true or false, but it is: ${value}")
         }
         value == 'true'
+    }
+
+    private static String unlisted(Map opts) {
+        final value = opts.unlisted == null ? 'warn' : opts.unlisted.toString()
+        if (!(value in ['warn', 'error', 'false'])) {
+            throw new ChecksumException("The setting checksum.unlisted must be 'warn', 'error' or false, but it is: ${value}")
+        }
+        value
     }
 
     private static Map checksums(Map opts, String name, String keys) {

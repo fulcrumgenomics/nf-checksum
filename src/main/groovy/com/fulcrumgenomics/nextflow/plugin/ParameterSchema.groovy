@@ -8,6 +8,8 @@ import groovy.transform.Immutable
 
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.regex.Pattern
+import java.util.regex.PatternSyntaxException
 
 /** The parameters that a JSON schema declares in any of its parts, together with the values that they have. */
 @CompileStatic
@@ -21,6 +23,8 @@ class ParameterSchema {
         Object value
         boolean inList
     }
+
+    private static final List<String> PATH_FORMATS = ['file-path', 'directory-path', 'path', 'file-path-pattern']
 
     private final Map root
     private final Path projectDir
@@ -61,6 +65,11 @@ class ParameterSchema {
 
     Set<String> getNames() {
         declarations*.name.toSet()
+    }
+
+    /** Every path parameter that could be a reference, unlike a sample sheet, which has a schema of its own, or `outdir`. */
+    List<Declaration> getPaths() {
+        declarations.findAll { it.definition.format in PATH_FORMATS && !it.definition.containsKey('schema') && it.name != 'outdir' }
     }
 
     /** The checksum of each parameter that has one, where a file is relative to the project. */
@@ -134,9 +143,19 @@ class ParameterSchema {
         final named = part.properties instanceof Map ? part.properties : [:]
         final patterns = part.patternProperties instanceof Map ? part.patternProperties : [:]
         final keys = value instanceof Map ? value.keySet()*.toString() : []
-        final matched = patterns.collectMany { pattern, definition -> keys.findAll { it =~ pattern }.collect { new Tuple2(it, definition) } }
+        final matched = patterns.collectMany { pattern, definition -> keys.findAll { matches(it, pattern) }.collect { new Tuple2(it, definition) } }
         final others = keys.findAll { key -> !named.containsKey(key) && !matched.any { it.v1 == key } }.collect { new Tuple2(it, part.additionalProperties) }
         named.collect { name, definition -> new Tuple2(name, definition) } + matched + others
+    }
+
+    /** A pattern that Java cannot read matches everything, so that no parameter is missed. */
+    private static boolean matches(String key, String pattern) {
+        try {
+            Pattern.compile(pattern).matcher(key).find()
+        }
+        catch (PatternSyntaxException e) {
+            true
+        }
     }
 
     /** Groups of parameters that the schema defines but forgets to combine. */

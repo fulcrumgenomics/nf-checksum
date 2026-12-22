@@ -197,6 +197,23 @@ If you use [nf-schema](https://nextflow-io.github.io/nf-schema/), checksums can 
 }
 ```
 
+#### References Without a Checksum
+
+With a parameter schema, one line lists the path parameters that have no checksum:
+
+```console
+❯ nextflow run main.nf -ansi-log false
+WARN: No checksum for these path parameters: dbsnp, targets
+```
+
+The run goes on as usual, so you can ignore this. To hide a parameter that is not a reference:
+
+```nextflow
+checksum.params.targets = false
+```
+
+Set `checksum.unlisted` to `false` to turn this off, or to `'error'` to stop the run instead.
+
 #### Proof of Each Check
 
 Write a table with the expected and computed checksum of every reference beside your results:
@@ -238,6 +255,7 @@ checksum {
     files     = [:]                    // Checksums by path
     manifests = []                     // Checksum files stored next to the files they list
     schema    = 'nextflow_schema.json' // Parameter schema to read, or false for none
+    unlisted  = 'warn'                 // Or 'error' or false, for path parameters without a checksum
     report    = null                   // Path of a TSV report with every full checksum
     stream    = true                   // Stream files from S3 on AWS Batch, not via disk
 }
