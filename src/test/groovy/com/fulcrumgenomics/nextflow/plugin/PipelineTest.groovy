@@ -92,7 +92,7 @@ class PipelineTest extends Specification {
         }
         final output = process.inputStream.text
         final trace = dir.resolve('trace.txt')
-        final tasks = Files.exists(trace) ? trace.readLines().drop(1)*.split('\t')*.toList() : []
+        final tasks = Files.exists(trace) ? trace.readLines().drop(1).unique()*.split('\t')*.toList() : []
         Files.deleteIfExists(trace)
         // Nextflow can list a very short task twice, first as completed and then as submitted.
         final finished = tasks.findAll { it[1] != 'SUBMITTED' }*.first().toSet()
