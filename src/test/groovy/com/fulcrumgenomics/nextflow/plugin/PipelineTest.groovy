@@ -484,6 +484,31 @@ class PipelineTest extends Specification {
             result.count('ANNOTATE') == 2
     }
 
+    def 'asking for an expected checksum does not report unlisted parameters where nothing is checked'() {
+        given:
+            write('nextflow_schema.json', '{"properties": {"genome": {"format": "file-path"}, "dbsnp": {"format": "file-path"}}}')
+            final genome = write('genome.fa', 'ACGT')
+            final script = write('main.nf', """\
+                params.genome = null
+                params.dbsnp = null
+                include { expectedChecksum } from 'plugin/nf-checksum'
+                workflow {
+                    println "genome=\${expectedChecksum(params.genome)?.digest}"
+                }
+                """.stripIndent())
+        when:
+            final result = run("checksum { ${settings}; params { genome = '${digest(genome)}' } }", ['--genome', "${genome}", '--dbsnp', '/r/dbsnp.vcf', *arguments], [:], script)
+        then:
+            result.output.contains("genome=${digest(genome)}") == printed
+            result.output.contains('WARN: No checksum for these path parameters: dbsnp\n') == reported
+            (result.exit == 0) == printed
+        where:
+            settings                              | arguments     || printed | reported
+            "unlisted = 'error'"                  | ['-stub-run'] || true    | false
+            "enabled = false; unlisted = 'error'" | []            || true    | false
+            'enabled = true'                      | []            || true    | true
+    }
+
     def 'a path parameter without a checksum is not reported when that is off, in a stub run or when disabled'() {
         when:
             final result = run("checksum { ${settings} }", ['--genome', "${write('genome.fa', 'ACGT')}"] + args, [:], projectWithSchema())
@@ -682,5 +707,256 @@ class PipelineTest extends Specification {
             result.exit != 0
             result.tasks.empty
             result.output.contains('already has a process called NF_CHECKSUM')
+    }
+
+    def 'a pipeline can ask for the expected checksum of any reference, with or without checks'() {
+        given:
+            final genome = write('refs/genome.fa', 'ACGT')
+            final info = write('refs/vep/116/info.txt', 'info')
+            final other = write('refs/other.fa', 'TTTT')
+            final sums = write('vep.md5', "${digest(info, 'MD5')}  116/info.txt\n")
+            final script = write('expected.nf', """
+                include { expectedChecksum } from 'plugin/nf-checksum'
+                process USE {
+                    input:
+                    path(genome)
+                    script:
+                    "cat \${genome}"
+                    stub:
+                    "true"
+                }
+                workflow {
+                    println "top=\${expectedChecksum(params.genome)}"
+                    channel.of('${info}', '${other}').map { name -> [file(name).name, expectedChecksum(file(name))] }.view { name, expected -> "\${name}=\${expected}" }
+                    channel.value(file(params.genome)).map { path -> "value=\${expectedChecksum(path)?.digest}" }.view()
+                    USE(file(params.genome))
+                }
+            """.stripIndent())
+        when:
+            final result = run("""
+                params { genome = '${genome}'; vep = '${dir}/refs/vep' }
+                checksum { enabled = ${enabled}; params { genome = '${digest(genome)}'; vep = '${sums}' }; report = 'checksums.tsv' }
+            """, args, env, script)
+        then:
+            result.exit == 0
+            result.output.contains("top=[algorithm:sha256, digest:${digest(genome)}]\n")
+            result.output.contains("info.txt=[algorithm:md5, digest:${digest(info, 'MD5')}]\n")
+            result.output.contains('other.fa=null\n')
+            result.output.contains("value=${digest(genome)}\n")
+            result.count('USE') == 1
+            result.names('NF_CHECKSUM') == (checked ? ['NF_CHECKSUM (genome.fa)'] : [])
+            Files.exists(dir.resolve('checksums.tsv')) == checked
+            !checked || report()*.status == ['verified', 'not_used']
+        where:
+            enabled | args          | env                         || checked
+            true    | []            | [:]                         || true
+            true    | []            | [NXF_SYNTAX_PARSER: 'v1']   || true
+            true    | ['-stub-run'] | [:]                         || false
+            true    | ['-stub-run'] | [NXF_SYNTAX_PARSER: 'v1']   || false
+            false   | []            | [:]                         || false
+    }
+
+    def 'the expected checksum is that of the final parameters'() {
+        given:
+            final genome = write('genome.fa', 'ACGT')
+            final other = write('other.fa', 'TTTT')
+            write('params.json', "{\"genome\": \"${other}\"}")
+            final script = write('final.nf', """
+                include { expectedChecksum } from 'plugin/nf-checksum'
+                ${declaration.replace('DEFAULT', "'${genome}'")}
+                workflow {
+                    println "genome=\${expectedChecksum('${genome}')?.algorithm} other=\${expectedChecksum('${other}')?.algorithm}"
+                }
+            """.stripIndent())
+        when:
+            final result = run("checksum.params.genome = '${'0' * 64}'", args*.replace('OTHER', "${other}"), [:], script)
+        then:
+            result.exit == 0
+            result.output.contains(expected)
+        where:
+            [declaration, args] << [['params { genome: Path = DEFAULT }', 'params.genome = DEFAULT'], [[], ['--genome', 'OTHER'], ['-params-file', 'params.json']]].combinations()
+            expected = args.empty ? 'genome=sha256 other=null' : 'genome=null other=sha256'
+    }
+
+    def 'an expected checksum can be asked for before the workflow, if it stays true'() {
+        given:
+            final genome = write('genome.fa', 'ACGT')
+            final script = write('early.nf', """
+                include { expectedChecksum } from 'plugin/nf-checksum'
+                params.genome = '${genome}'
+                params.expected = expectedChecksum(params.genome)
+                workflow { println params.expected }
+            """.stripIndent())
+        when:
+            final result = run("checksum.params.genome = '${digest(genome)}'", [], [NXF_SYNTAX_PARSER: parser], script)
+        then:
+            result.exit == 0
+            result.output.contains("[algorithm:sha256, digest:${digest(genome)}]")
+        where:
+            parser << ['v1', 'v2']
+    }
+
+    def 'what the script changes after it asked for an expected checksum is still checked'() {
+        given:
+            final genome = write('refs/genome.fa', 'ACGT')
+            final extra = write('refs/extra.fa', 'WRONG')
+            final sums = write('refs/SHA256SUMS', "${digest(genome)}  genome.fa\n")
+            final newer = write('newer', "${digest(genome)}  genome.fa\n${'0' * 64}  extra.fa\n")
+            final script = write('late.nf', """
+                include { expectedChecksum } from 'plugin/nf-checksum'
+                process USE {
+                    input:
+                    path(genome)
+                    script:
+                    "cat \${genome}"
+                }
+                workflow {
+                    println "asked=\${expectedChecksum('${genome}')?.digest}"
+                    ${change.replace('DIR', "${dir}")}
+                    USE(file('${extra}').toRealPath())
+                }
+            """.stripIndent())
+        when:
+            final result = run("params.genome = '${dir}/link.fa'\nchecksum.params.genome = '${'0' * 64}'\nchecksum.manifests = '${sums}'", [], [:], script)
+        then:
+            result.exit != 0
+            result.output.contains("asked=${digest(genome)}")
+            result.count('USE') == 0
+            result.output.contains('ERROR ~ Reference checksum mismatch')
+        where:
+            change << ["file('DIR/refs/extra.fa').mklink('DIR/link.fa')", "file('DIR/newer').copyTo('DIR/refs/SHA256SUMS')"]
+    }
+
+    def 'a mistake in the settings stops a run that asks for an expected checksum, and is printed once'() {
+        given:
+            final genome = write('genome.fa', 'ACGT')
+            final script = write('mistake.nf', """
+                include { expectedChecksum } from 'plugin/nf-checksum'
+                process USE {
+                    input:
+                    path(genome)
+                    script:
+                    "cat \${genome}"
+                    stub:
+                    "true"
+                }
+                workflow {
+                    ${call}
+                    USE(file(params.genome))
+                }
+            """.stripIndent())
+        when:
+            final result = run("params.genome = '${genome}'\nchecksum.params.genom = '${'0' * 64}'", args, [:], script)
+        then:
+            result.exit != 0
+            result.count('USE') == 0
+            result.output.count("ERROR ~ There is a checksum for the parameter 'genom', but the pipeline has no such parameter\n") == 1
+        where:
+            call                                                                                     | args
+            'expectedChecksum(params.genome)'                                                        | []
+            'expectedChecksum(params.genome)'                                                        | ['-stub-run']
+            'channel.value(params.genome).map { path -> expectedChecksum(path) }.view()'             | []
+            'try { expectedChecksum(params.genome) } catch( Exception e ) { println "not checked" }' | []
+    }
+
+    def 'a parameter that changes after the pipeline asked for its checksum stops the run'() {
+        given:
+            final genome = write('genome.fa', 'ACGT')
+            final script = write('changed.nf', """
+                include { expectedChecksum } from 'plugin/nf-checksum'
+                process USE {
+                    input:
+                    path(genome)
+                    script:
+                    "cat \${genome}"
+                }
+                workflow {
+                    expectedChecksum(params.refs.genome)
+                    params.refs.genome = '${write('other.fa', 'TTTT')}'
+                    USE(file(params.refs.genome))
+                }
+            """.stripIndent())
+        when:
+            final result = run("params.refs.genome = '${genome}'\nchecksum.params.refs.genome = '${digest(genome)}'", [], [:], script)
+        then:
+            result.exit != 0
+            result.count('USE') == 0
+            result.output.contains("ERROR ~ A parameter or a file with checksums changed after the pipeline called expectedChecksum for ${genome}")
+    }
+
+    def 'a pipeline can ask in its output block, and in a stub run without the references'() {
+        given:
+            final script = write('output.nf', """
+                include { expectedChecksum } from 'plugin/nf-checksum'
+                process USE {
+                    output:
+                    path('out.txt')
+                    script:
+                    "exit 1"
+                    stub:
+                    "touch out.txt"
+                }
+                workflow {
+                    main:
+                    used = USE()
+                    publish:
+                    used = used
+                }
+                output {
+                    used { path "by/\${expectedChecksum('/absent/genome.fa').digest.take(8)}" }
+                }
+            """.stripIndent())
+        when:
+            final result = run("outputDir = '${dir}/results'\nchecksum.files = ['/absent/genome.fa': '${'0' * 64}']", ['-stub-run'], [:], script)
+        then:
+            result.exit == 0
+            Files.exists(dir.resolve('results/by/00000000/out.txt'))
+    }
+
+    def 'a pipeline can still ask after one of its tasks failed'() {
+        given:
+            final genome = write('genome.fa', 'ACGT')
+            final script = write('failing.nf', '''
+                include { expectedChecksum } from 'plugin/nf-checksum'
+                process USE {
+                    input:
+                    path(genome)
+                    script: 'exit 3'
+                }
+                workflow {
+                    def genome = params.genome
+                    workflow.onError { println "onError=${expectedChecksum(genome).digest}" }
+                    workflow.onComplete { println "onComplete=${expectedChecksum(genome).digest}" }
+                    USE(file(genome))
+                }
+            '''.stripIndent())
+        when:
+            final result = run("params.genome = '${genome}'\nchecksum.params.genome = '${digest(genome)}'", [], [NXF_SYNTAX_PARSER: parser], script)
+        then:
+            result.exit != 0
+            ['onError', 'onComplete'].every { result.output.contains("${it}=${digest(genome) - 'sha256:'}") }
+        where:
+            parser << ['v1', 'v2']
+    }
+
+    def 'a task cannot ask for an expected checksum, since it has its own path for each file'() {
+        given:
+            final genome = write('genome.fa', 'ACGT')
+            final script = write('task.nf', """
+                include { expectedChecksum } from 'plugin/nf-checksum'
+                process USE {
+                    input:
+                    path(genome)
+                    ${body}
+                }
+                workflow { USE(file(params.genome)) }
+            """.stripIndent())
+        when:
+            final result = run("params.genome = '${genome}'\nchecksum.params.genome = '${digest(genome)}'", [], [NXF_SYNTAX_PARSER: parser], script)
+        then:
+            result.exit != 0
+            result.output.contains('Call expectedChecksum in the workflow rather than in a task')
+        where:
+            [body, parser] << [['script: "echo \${expectedChecksum(genome)}"', 'script: "echo \${expectedChecksum(file("\${genome}"))}"', 'exec: println expectedChecksum(genome.fileName)'], ['v1', 'v2']].combinations()
     }
 }

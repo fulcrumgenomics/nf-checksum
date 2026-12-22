@@ -224,6 +224,25 @@ checksum.report = "${params.outdir}/checksums.tsv"
 
 It also has the time, job folder and run name of each check, and it is written even if the run fails.
 
+#### Your Own Table of References
+
+Ask for the checksum that a file should have, wherever you configured it:
+
+```nextflow
+include { expectedChecksum } from 'plugin/nf-checksum'
+
+workflow {
+    channel.of(params.genome, params.dbsnp)
+        .map { path ->
+            def expected = expectedChecksum(path)
+            expected ? "${path}\t${expected.algorithm}\t${expected.digest}" : "${path}\tnone\tnone"
+        }
+        .collectFile(name: 'references.tsv', seed: 'path\talgorithm\texpected', newLine: true, storeDir: params.outdir)
+}
+```
+
+A file without a checksum gives `null`. For proof that a file was checked, use `checksum.report`.
+
 #### Containers and CPUs
 
 Each check is a task called `NF_CHECKSUM`, so configure it like any other process:

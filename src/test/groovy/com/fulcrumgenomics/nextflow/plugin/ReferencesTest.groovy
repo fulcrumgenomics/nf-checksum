@@ -775,4 +775,94 @@ class ReferencesTest extends Specification {
         where:
             value << ['fail', true, '']
     }
+
+    def 'the expected checksum of a file is found however the file is configured'() {
+        given:
+            final genome = touch('refs/genome.fa')
+            touch('refs/vep/info.txt')
+            final sums = touch('refs/SHA256SUMS', "${A}  genome.fa\n${A}  vep/info.txt\n")
+            final vep = touch('vep.md5', "${'c' * 32}  info.txt\n")
+            touch('nextflow_schema.json', """{"properties": {"schema": {"checksum": "${A}"}}}""")
+            Files.createSymbolicLink(dir.resolve('link'), dir.resolve('refs'))
+            final configs = [
+                params: [config: [params: [genome: A]], params: [genome: genome]],
+                files: [config: [files: [(genome.toString()): A]], params: [:]],
+                manifests: [config: [manifests: sums.toString()], params: [:]],
+                schema: [config: [:], params: [schema: genome.toString()]],
+                directory: [config: [params: [vep: vep.toString()]], params: [vep: "${dir}/refs/vep"]],
+            ]
+            final references = configs[configured].with { load([schema: configured == 'schema' ? null : false] + it.config, [schema: null] + it.params) }
+        expect:
+            references.expected(dir.resolve(file))?.toString() == expected
+        where:
+            configured  | file                    || expected
+            'params'    | 'refs/genome.fa'        || "sha256:${A}"
+            'params'    | 'link/genome.fa'        || "sha256:${A}"
+            'params'    | 'refs/../refs/genome.fa' || "sha256:${A}"
+            'params'    | 'refs/other.fa'         || null
+            'files'     | 'refs/genome.fa'        || "sha256:${A}"
+            'manifests' | 'refs/vep/info.txt'     || "sha256:${A}"
+            'schema'    | 'refs/genome.fa'        || "sha256:${A}"
+            'directory' | 'refs/vep/info.txt'     || "md5:${'c' * 32}"
+            'directory' | 'refs/vep/other.txt'    || null
+            'directory' | 'refs/genome.fa'        || null
+    }
+
+    def 'a file with checksums of two algorithms gives the longer one'() {
+        given:
+            final genome = touch('genome.fa')
+        expect:
+            load([params: [genome: first], files: [(genome.toString()): second]], [genome: genome]).expected(genome) == new Digest('sha256', A)
+        where:
+            first    | second
+            A        | 'c' * 32
+            'c' * 32 | A
+    }
+
+    def 'a directory that holds listed files is never given the checksum of one of them'() {
+        given:
+            final info = touch('vep/116/info.txt')
+            touch('empty/other.txt')
+            final references = load(files: [(info.toString()): A])
+        when:
+            references.expected(dir.resolve('vep'))
+        then:
+            final e = thrown(ChecksumException)
+            e.message == "expectedChecksum needs one file, but it was given a directory that has checksums for files in it: ${dir}/vep"
+        and:
+            references.expected(dir.resolve('empty')) == null
+    }
+
+    def 'a skipped file has no expected checksum unless another setting still checks it'() {
+        given:
+            final genome = touch('genome.fa')
+            final skipped = [params: [genome: 'false']]
+        expect:
+            load(skipped, [genome: genome]).expected(genome) == null
+            load(skipped + [files: [(genome.toString()): A]], [genome: genome]).expected(genome).hex == A
+    }
+
+    def 'the expected checksum of a path that could be two files is an error'() {
+        given:
+            final good = touch('releases/refs/genome.fa', 'good')
+            touch('site/refs/genome.fa', 'other')
+            Files.createDirectories(dir.resolve('releases/v2'))
+            Files.createSymbolicLink(dir.resolve('site/current'), Path.of('../releases/v2'))
+        when:
+            load(files: [(good.toString()): A]).expected(dir.resolve('site/current/../refs/genome.fa'))
+        then:
+            final e = thrown(ChecksumException)
+            e.message.contains("because '..' follows a symbolic link")
+    }
+
+    def 'a file with two different checksums through a symbolic link has no one checksum'() {
+        given:
+            final genome = touch('genome.fa')
+            final link = Files.createSymbolicLink(dir.resolve('link.fa'), genome)
+        when:
+            load(files: [(genome.toString()): A, (link.toString()): B]).expected(link)
+        then:
+            final e = thrown(ChecksumException)
+            e.message == "Two different checksums for ${link}: sha256:${B} from ${link} and sha256:${A} from ${genome}"
+    }
 }
