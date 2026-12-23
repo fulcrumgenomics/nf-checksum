@@ -297,6 +297,42 @@ class PipelineTest extends Specification {
             report()*.status == ['cached']
     }
 
+    def 'a resumed run checks what only cached tasks used when the config asks for it'() {
+        given:
+            final genome = write('genome.fa', 'ACGT')
+            final config = "checksum { params { genome = 'sha256:EXPECTED' }; checkCached = true; report = 'checksums.tsv' }"
+        when:
+            final first = run(config.replace('EXPECTED', digest(genome)), ['--genome', "${genome}"])
+            final second = run(config.replace('EXPECTED', expected ?: digest(genome)), ['--genome', "${genome}", '-resume'])
+        then:
+            first.exit == 0
+            (second.exit == 0) == (status == 'verified')
+            !second.hung
+            second.count('NF_CHECKSUM') == 1
+            second.tasks.findAll { !it.first().startsWith('NF_CHECKSUM') }.every { it[1] == 'CACHED' }
+            second.output.contains('so no new task that needs this file was started, but cached tasks have used it:') == (status == 'mismatched')
+            report()*.status == [status]
+            report()*.computed == [digest(genome)]
+        where:
+            expected || status
+            null     || 'verified'
+            '0' * 64 || 'mismatched'
+    }
+
+    def 'every check of a resumed run is done even when it has to wait for its turn'() {
+        given:
+            final genomes = (1..6).collect { write("refs/genome${it}.fa", "ACGT${it}") }
+            final script = write('many.nf', 'process USE {\n input: path genome\n script: "true"\n}\nworkflow { USE(channel.fromPath(params.genomes)) }\n')
+            final config = "checksum { files = [${genomes.collect { "'${it}': '${digest(it)}'" }.join(', ')}]; checkCached = true; report = 'checksums.tsv' }\nprocess { withName: 'NF_CHECKSUM' { maxForks = 1 } }"
+        when:
+            final results = [[], ['-resume']].collect { run(config, ['--genomes', "${dir}/refs/*.fa"] + it, [:], script) }
+        then:
+            results*.exit == [0, 0]
+            results*.hung == [false, false]
+            results.last().count('NF_CHECKSUM') > 1
+            report()*.status == ['verified'] * 6
+    }
+
     def 'a repaired reference of the same size and time is never paired with results from the corrupt one'() {
         given:
             final genome = write('genome.fa', 'ACGT')
@@ -446,6 +482,7 @@ class PipelineTest extends Specification {
             "params { genome = null }"                || "The checksum for the parameter 'genome' is not set"
             "enabled = 'maybe'"                       || 'The setting checksum.enabled must be true or false'
             "unlisted = 'maybe'"                      || "The setting checksum.unlisted must be 'warn', 'error' or false"
+            "checkCached = 'maybe'"                   || 'The setting checksum.checkCached must be true or false'
             "unlisted = 'error'"                      || 'The setting checksum.unlisted needs a parameter schema'
     }
 

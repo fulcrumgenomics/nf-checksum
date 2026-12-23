@@ -29,6 +29,7 @@ class Reference {
     volatile Status status
     volatile String computed
     volatile Job job
+    volatile boolean reused
 
     Reference(Path path, Digest expected, String source, Status status = Status.NOT_USED) {
         this.path = path

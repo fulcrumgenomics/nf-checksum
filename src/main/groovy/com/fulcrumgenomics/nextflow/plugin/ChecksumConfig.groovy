@@ -36,6 +36,10 @@ class ChecksumConfig implements ConfigScope {
     final String unlisted
 
     @ConfigOption
+    @Description('Also check the references that only cached tasks used (default: `false`).')
+    final boolean checkCached
+
+    @ConfigOption
     @Description('Where to write a tab-separated report of every configured reference (default: no report).')
     final String report
 
@@ -54,12 +58,13 @@ class ChecksumConfig implements ConfigScope {
         this.manifests = locations(opts)
         this.schema = opts.schema == null ? DEFAULT_SCHEMA : opts.schema
         this.unlisted = unlisted(opts)
+        this.checkCached = flag(opts, 'checkCached', false)
         this.report = opts.report?.toString()
         this.stream = flag(opts, 'stream')
     }
 
-    private static boolean flag(Map opts, String name) {
-        final value = opts[name] == null ? 'true' : opts[name].toString()
+    private static boolean flag(Map opts, String name, boolean unset = true) {
+        final value = (opts[name] == null ? unset : opts[name]).toString()
         if (!(value in ['true', 'false'])) {
             throw new ChecksumException("The setting checksum.${name} must be true or false, but it is: ${value}")
         }
