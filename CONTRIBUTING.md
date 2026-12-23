@@ -70,21 +70,12 @@ make install
 Held tasks wait before submission rather than before publication, for two reasons.
 They take up no slots in the queue, so they can never block the check they wait for.
 And no task runs on a corrupt file, so there are no bad results for a later `-resume` to reuse.
-Results from before a checksum was added are still reused, and the summary then says that the file was not checked.
+Results from before a checksum was added are still reused, and the summary then says that the file was not checked, unless `checksum.checkCached` is on.
 
 When a check fails, Nextflow may exit before a slow scheduler has answered, which can leave a job in the queue.
 Such a job only uses references that were verified.
 
-## What Is Not Checked
-
-- References that a task takes as a string, or that a channel operator reads. Only `path` inputs are seen.
-- The copy of a reference that an executor makes for each task. The check reads the reference itself.
-- References that only cached tasks used, since those tasks do not run again.
-- Files in a directory that its checksum file does not list.
-- A file that a pipeline falls back to when its parameter is not set. The summary lists the parameter as not set.
-- References whose parameter has no path `format` in the schema, even with `checksum.unlisted`. It also leaves out `outdir`, and any parameter with a `schema` of its own, such as a sample sheet.
-- Anything in a stub run or with `checksum.enabled = false`, where `checksum.unlisted` is off too.
-- Files that a directory only links to, unless they are listed by a path in that directory.
+See [What Is Not Checked](./README.md#what-is-not-checked) for the limits of a check.
 
 ## Using the Plugin Locally
 

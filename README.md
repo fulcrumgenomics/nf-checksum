@@ -24,6 +24,8 @@ checksum.params.genome = 'sha256:88de5c0293a5ab14cb14befc750572ee773f21061e5a34d
 
 Now no task can take `params.genome` as a `path` input until the file is verified.
 
+See [What Is Not Checked](#what-is-not-checked) for the limits.
+
 ## A Real World Example
 
 Let's say you have the following Nextflow project:
@@ -224,9 +226,7 @@ checksum.report = "${params.outdir}/checksums.tsv"
 
 It also has the time, job folder and run name of each check, and it is written even if the run fails.
 
-Each run replaces the table, and a resumed run does not check a file again if only cached tasks used it.
-
-To keep the table of every run, put the time in its path:
+Each run replaces the table, so put the time in its path to keep them all:
 
 ```nextflow
 checksum.report = "${params.outdir}/checksums-${new Date().format('yyyyMMdd-HHmmss')}.tsv"
@@ -251,6 +251,16 @@ workflow {
 
 A file without a checksum gives `null`. For proof that a file was checked, use `checksum.report`.
 
+#### Resumed Runs
+
+A resumed run does not check a reference that only cached tasks used, and the summary says so. To check those too:
+
+```nextflow
+checksum.checkCached = true
+```
+
+A mismatch then stops the run, even if every task is cached.
+
 #### Containers and CPUs
 
 Each check is a task called `NF_CHECKSUM`, so configure it like any other process:
@@ -271,20 +281,32 @@ A small file can wait behind large ones, so raise `maxForks` if your cluster has
 
 Tasks that wait for a check are submitted one by one, even if their process uses `array`.
 
+## What Is Not Checked
+
+- A file without a checksum, such as an index beside a genome, or a file in a directory that its checksum file does not list. The setting `checksum.unlisted` only reports parameters with a path `format` in the schema. It leaves out `outdir`, and any parameter with a `schema` of its own, such as a sample sheet.
+- A reference that a task takes as a string, or that a channel operator reads. Only `path` inputs are seen.
+- A reference that changes after its check in the same run.
+- A reference that only cached tasks used, unless `checksum.checkCached` is on. Even then, the check reads the file as it is now, not as it was when those tasks ran.
+- A file that a pipeline falls back to when its parameter is not set. The summary lists the parameter as not set.
+- A file that a directory only links to, unless it is listed by a path in that directory.
+- The copy of a reference that an executor makes for each task. The check reads the reference itself.
+- Anything in a stub run, in `nextflow inspect` or with `checksum.enabled = false`, where `checksum.unlisted` is off too.
+
 ## Configuration
 
 This plugin supports the following Nextflow configuration:
 
 ```nextflow
 checksum {
-    enabled   = true                   // Set to false to skip every check
-    params    = [:]                    // Checksums by parameter name
-    files     = [:]                    // Checksums by path
-    manifests = []                     // Checksum files stored next to the files they list
-    schema    = 'nextflow_schema.json' // Parameter schema to read, or false for none
-    unlisted  = 'warn'                 // Or 'error' or false, for path parameters without a checksum
-    report    = null                   // Path of a TSV report with every full checksum
-    stream    = true                   // Stream files from S3 on AWS Batch, not via disk
+    enabled     = true                   // Set to false to skip every check
+    params      = [:]                    // Checksums by parameter name
+    files       = [:]                    // Checksums by path
+    manifests   = []                     // Checksum files stored next to the files they list
+    schema      = 'nextflow_schema.json' // Parameter schema to read, or false for none
+    unlisted    = 'warn'                 // Or 'error' or false, for path parameters without a checksum
+    checkCached = false                  // Set to true to also check what only cached tasks used
+    report      = null                   // Path of a TSV report with every full checksum
+    stream      = true                   // Stream files from S3 on AWS Batch, not via disk
 }
 ```
 
