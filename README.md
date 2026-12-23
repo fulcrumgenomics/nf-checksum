@@ -224,6 +224,14 @@ checksum.report = "${params.outdir}/checksums.tsv"
 
 It also has the time, job folder and run name of each check, and it is written even if the run fails.
 
+Each run replaces the table, and a resumed run does not check a file again if only cached tasks used it.
+
+To keep the table of every run, put the time in its path:
+
+```nextflow
+checksum.report = "${params.outdir}/checksums-${new Date().format('yyyyMMdd-HHmmss')}.tsv"
+```
+
 #### Your Own Table of References
 
 Ask for the checksum that a file should have, wherever you configured it:
@@ -285,6 +293,10 @@ Write `checksum.params.genome = ...` in full, rather than inside `checksum { }`.
 There, Nextflow's older parser would set the pipeline's own `params.genome` and check nothing.
 
 Checksums can be `md5`, `sha1`, `sha224`, `sha256`, `sha384`, `sha512`, or `b2` (BLAKE2b).
+
+Give a BLAKE2b checksum file a name like `B2SUMS` or `genome.fa.b2`, or make it with `b2sum --tag`.
+
+Otherwise it is read as SHA-512, and a good file is reported as a mismatch.
 
 ## Development and Testing
 
