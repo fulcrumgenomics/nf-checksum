@@ -228,12 +228,6 @@ checksum.report = "${params.outdir}/checksums.tsv"
 
 It also has the time, job folder and run name of each check, and it is written even if the run fails.
 
-Each run replaces the table, so put the time in its path to keep them all:
-
-```nextflow
-checksum.report = "${params.outdir}/checksums-${new Date().format('yyyyMMdd-HHmmss')}.tsv"
-```
-
 #### Your Own Table of References
 
 Ask for the checksum that a file should have, wherever you configured it:
