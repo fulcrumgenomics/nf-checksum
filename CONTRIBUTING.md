@@ -75,7 +75,7 @@ Results from before a checksum was added are still reused, and the summary then 
 When a check fails, Nextflow may exit before a slow scheduler has answered, which can leave a job in the queue.
 Such a job only uses references that were verified.
 
-See [What Is Not Checked](./README.md#what-is-not-checked) for the limits of a check.
+The list of what is not checked is in the [README](./README.md#get-started).
 
 ## Using the Plugin Locally
 
