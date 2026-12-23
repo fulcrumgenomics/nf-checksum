@@ -447,6 +447,22 @@ class ReferencesTest extends Specification {
             server.stop(0)
     }
 
+    def 'the schema may point to a remote checksum file'() {
+        given:
+            def sums = "${A}  genome.fa\n".bytes
+            def server = HttpServer.create(new InetSocketAddress(InetAddress.loopbackAddress, 0), 0)
+            server.createContext('/SHA256SUMS') { exchange ->
+                exchange.sendResponseHeaders(200, sums.length)
+                exchange.responseBody.withCloseable { it.write(sums) }
+            }
+            server.start()
+            touch('nextflow_schema.json', """{"properties": {"genome": {"checksum": "http://${server.address.hostString}:${server.address.port}/SHA256SUMS"}}}""")
+        expect:
+            load([:], [genome: touch('genome.fa').toString()]).all*.expected*.hex == [A]
+        cleanup:
+            server.stop(0)
+    }
+
     def 'a checksum file for a directory may only list files in it'() {
         given:
             touch('vep/info.txt')
