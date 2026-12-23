@@ -31,7 +31,7 @@ class ChecksumConfig implements ConfigScope {
     @Description('The parameter schema to read `checksum` properties from, or `false` for none (default: `nextflow_schema.json` in the project directory, when there is one).')
     final Object schema
 
-    @ConfigOption
+    @ConfigOption(types=[String, Boolean])
     @Description('Whether path parameters in the schema without a checksum cause a warning (`warn`), stop the run (`error`) or are ignored (`false`) (default: `warn`).')
     final String unlisted
 
