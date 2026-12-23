@@ -71,10 +71,8 @@ class References {
             final path = pathOf(location).toAbsolutePath()
             final sums = SumsFile.read(path)
             final files = sums.entries.collectEntries { file, digest -> [listed(path.parent, file), digest] } as Map<Path, Digest>
-            final missing = needsFiles ? files.keySet().toList().parallelStream().filter { Path file -> !Files.exists(file) }.toList() : []
-            if (missing) {
-                final more = missing.size() > 1 ? " (and ${missing.size() - 1} more)" : ''
-                throw new ChecksumException("The checksum file ${path.toUriString()} lists ${missing.first().toUriString()}, but there is no such file${more}")
+            if (needsFiles) {
+                requireAll(path, files.keySet())
             }
             files.each { file, digest -> references.add(file, digest, path.toUriString()) }
         }
@@ -165,6 +163,9 @@ class References {
 
     void add(Path path, String spec, String source, boolean needsFiles = true) {
         if (Digest.isDigest(spec)) {
+            if (needsFiles && path.fileSystem == FileSystems.default && Files.isDirectory(path)) {
+                throw new ChecksumException("One checksum cannot cover the directory ${path.toUriString()}; give a checksum file that lists its files (${source})")
+            }
             add(path, located(source) { Digest.parse(spec) }, source)
             return
         }
@@ -179,6 +180,9 @@ class References {
                 }
                 add(entry, digest, "${source} (${sums.name})")
             }
+            if (needsFiles) {
+                located(source) { requireAll(pathOf(spec).toAbsolutePath(), sums.entries.keySet().collect { listed(path, it) }) }
+            }
         }
         else {
             final name = path.fileName.toString()
@@ -186,6 +190,14 @@ class References {
                 throw new ChecksumException("There is no such file or directory: ${path.toUriString()} (${source})")
             }
             add(path, located(source) { sums.forFileName(name) }, "${source} (${sums.name})")
+        }
+    }
+
+    private static void requireAll(Path sums, Collection<Path> files) {
+        final missing = files.toList().parallelStream().filter { Path file -> !Files.exists(file) }.toList()
+        if (missing) {
+            final more = missing.size() > 1 ? " (and ${missing.size() - 1} more)" : ''
+            throw new ChecksumException("The checksum file ${sums.toUriString()} lists ${missing.first().toUriString()}, but there is no such file${more}")
         }
     }
 

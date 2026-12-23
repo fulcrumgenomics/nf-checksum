@@ -102,6 +102,7 @@ class ReferencesTest extends Specification {
         given:
             final sums = touch('SHA256SUMS', "${A}  116/info.txt\n${B}  116/17/all_vars.gz\n").toString()
             touch('vep/116/info.txt')
+            touch('vep/116/17/all_vars.gz')
             touch('elsewhere/info.txt')
         when:
             final directory = load([params: [vep: sums]], [vep: "${dir}/vep".toString()])
@@ -162,7 +163,7 @@ class ReferencesTest extends Specification {
                 "properties": {"top": {"checksum": "${B}"}}
             }""")
             touch('assets/SHA256SUMS', "${B}  info.txt\n")
-            Files.createDirectories(dir.resolve('vep'))
+            touch('vep/info.txt')
             final params = [genome: '/r/genome.fa', dbsnp: '/r/dbsnp.vcf', vep: "${dir}/vep".toString(), other: '/r/o', nested: [bed: '/r/n.bed'], top: '/r/t']
         expect:
             load([params: [genome: B, dbsnp: false]], params).all.collectEntries { [it.name, it.expected?.hex] } == ['genome.fa': B, 'dbsnp.vcf': null, 'info.txt': B, 'n.bed': B, t: B]

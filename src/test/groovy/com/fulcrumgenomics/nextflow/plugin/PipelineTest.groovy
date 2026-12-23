@@ -251,17 +251,34 @@ class PipelineTest extends Specification {
             Files.exists(Path.of(report().first().work_dir, '.command.sh'))
     }
 
-    def 'a file that a checksum file lists but the directory lacks fails the run'() {
+    def 'a file that a checksum file lists but that cannot be read fails the run'() {
         given:
             write('refs/vep/b/info.txt', 'x')
-            final sums = write('SHA256SUMS', "${sha256('x')}  b/info.txt\n${sha256('y')}  b/missing.txt\n")
+            Files.setPosixFilePermissions(write('refs/vep/b/denied.txt', 'y'), [] as Set)
+            final sums = write('SHA256SUMS', "${sha256('x')}  b/info.txt\n${sha256('y')}  b/denied.txt\n")
         when:
             final result = run("checksum.params.annotations = '${sums}'", ['--genome', "${write('genome.fa', 'ACGT')}", '--annotations', "${dir}/refs/vep"])
         then:
             result.exit != 0
             result.count('ANNOTATE') == 0
-            result.output.contains("Could not read this reference, so no task that needs it was started:\n  ${dir}/refs/vep/b/missing.txt\n")
-            Path.of(result.output.find(/The reason is in (\S+)/) { it[1] }).text.contains("nf-checksum: could not compute the sha256sum of ${dir}/refs/vep/b/missing.txt")
+            result.output.contains("Could not read this reference, so no task that needs it was started:\n  ${dir}/refs/vep/b/denied.txt\n")
+            Path.of(result.output.find(/The reason is in (\S+)/) { it[1] }).text.contains("nf-checksum: could not compute the sha256sum of ${dir}/refs/vep/b/denied.txt")
+    }
+
+    def 'a checksum that does not fit its directory stops the run before any task'() {
+        given:
+            write('refs/vep/info.txt', 'x')
+            write('SHA256SUMS', "${sha256('x')}  info.txt\n${sha256('y')}  116/info.txt\n")
+        when:
+            final result = run("checksum.params.annotations = '${spec.replace('DIR', "${dir}")}'", ['--genome', "${write('genome.fa', 'ACGT')}", '--annotations', "${dir}/refs/vep"])
+        then:
+            result.exit != 0
+            result.tasks.empty
+            result.output.contains("ERROR ~ ${reason.replace('DIR', "${dir}")}\n")
+        where:
+            spec             || reason
+            'DIR/SHA256SUMS' || 'The checksum file DIR/SHA256SUMS lists DIR/refs/vep/116/info.txt, but there is no such file (params.annotations)'
+            '0' * 64         || 'One checksum cannot cover the directory DIR/refs/vep; give a checksum file that lists its files (params.annotations)'
     }
 
     def 'a resumed run with only cached tasks checks nothing'() {
