@@ -247,20 +247,6 @@ workflow {
 
 A file without a checksum gives `null`. For proof that a file was checked, use `checksum.report`.
 
-#### Resumed Runs
-
-A resumed run does not check a reference that only cached tasks used, and the summary says so. To check those too:
-
-```nextflow
-checksum.checkCached = true
-```
-
-A mismatch then stops the run, even if every task is cached.
-
-New tasks only wait for the files that they need themselves, so some may finish before the run stops.
-
-Each resumed run reads these files again, so it takes longer.
-
 #### Containers and CPUs
 
 Each check is a task called `NF_CHECKSUM`, so configure it like any other process:
