@@ -102,6 +102,7 @@ class ReferencesTest extends Specification {
         given:
             final sums = touch('SHA256SUMS', "${A}  116/info.txt\n${B}  116/17/all_vars.gz\n").toString()
             touch('vep/116/info.txt')
+            touch('vep/116/17/all_vars.gz')
             touch('elsewhere/info.txt')
         when:
             final directory = load([params: [vep: sums]], [vep: "${dir}/vep".toString()])
@@ -162,7 +163,7 @@ class ReferencesTest extends Specification {
                 "properties": {"top": {"checksum": "${B}"}}
             }""")
             touch('assets/SHA256SUMS', "${B}  info.txt\n")
-            Files.createDirectories(dir.resolve('vep'))
+            touch('vep/info.txt')
             final params = [genome: '/r/genome.fa', dbsnp: '/r/dbsnp.vcf', vep: "${dir}/vep".toString(), other: '/r/o', nested: [bed: '/r/n.bed'], top: '/r/t']
         expect:
             load([params: [genome: B, dbsnp: false]], params).all.collectEntries { [it.name, it.expected?.hex] } == ['genome.fa': B, 'dbsnp.vcf': null, 'info.txt': B, 'n.bed': B, t: B]
@@ -443,6 +444,22 @@ class ReferencesTest extends Specification {
         then:
             used(references, FileHelper.asPath("${root}/refs/genome.fa".toString())) == ['genome.fa']
             used(references, FileHelper.asPath("${root}/other/dbsnp.vcf".toString())) == ['dbsnp.vcf']
+        cleanup:
+            server.stop(0)
+    }
+
+    def 'the schema may point to a remote checksum file'() {
+        given:
+            def sums = "${A}  genome.fa\n".bytes
+            def server = HttpServer.create(new InetSocketAddress(InetAddress.loopbackAddress, 0), 0)
+            server.createContext('/SHA256SUMS') { exchange ->
+                exchange.sendResponseHeaders(200, sums.length)
+                exchange.responseBody.withCloseable { it.write(sums) }
+            }
+            server.start()
+            touch('nextflow_schema.json', """{"properties": {"genome": {"checksum": "http://${server.address.hostString}:${server.address.port}/SHA256SUMS"}}}""")
+        expect:
+            load([:], [genome: touch('genome.fa').toString()]).all*.expected*.hex == [A]
         cleanup:
             server.stop(0)
     }

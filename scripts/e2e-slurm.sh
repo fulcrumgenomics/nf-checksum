@@ -35,7 +35,7 @@ die() { printf '[e2e] FAIL: %s\n[e2e] the runs are in %s\n' "$*" "$WORK" >&2; ex
 for tool in java nextflow sbatch squeue sha256sum; do
   command -v "$tool" >/dev/null 2>&1 || die "'$tool' not found on PATH"
 done
-PLUGIN="$(cd "$PLUGINS" 2>/dev/null && echo nf-checksum-*)"
+PLUGIN="$(cd "$PLUGINS" 2>/dev/null && echo nf-checksum-*)" || true
 [[ -d "$PLUGINS/$PLUGIN" ]] || die "no plugin in $PLUGINS; run ./gradlew stagePlugin first"
 
 mkdir -p "$WORK/refs/good" "$WORK/refs/bad" "$WORK/refs/denied" "$WORK/refs/vep/116"

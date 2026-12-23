@@ -5,6 +5,7 @@ import groovy.json.JsonSlurper
 import groovy.transform.CompileDynamic
 import groovy.transform.CompileStatic
 import groovy.transform.Immutable
+import nextflow.file.FileHelper
 
 import java.nio.file.Files
 import java.nio.file.Path
@@ -74,7 +75,7 @@ class ParameterSchema {
         declarations.findAll { it.definition.format in PATH_FORMATS && !it.definition.containsKey('schema') && it.name != 'outdir' }
     }
 
-    /** The checksum of each parameter that has one, where a file is relative to the project. */
+    /** The checksum of each parameter that has one, where a local file is relative to the project. */
     Map<String, Object> getChecksums() {
         final Map<String, Object> checksums = [:]
         declarations.findAll { it.definition.containsKey('checksum') }.each { declared ->
@@ -93,7 +94,7 @@ class ParameterSchema {
         }
         checksums.collectEntries { name, spec ->
             final text = spec.toString()
-            [name, text == 'false' || Digest.isDigest(text) ? spec : projectDir.resolve(text.replace('${projectDir}/', '')).toUriString()]
+            [name, text == 'false' || Digest.isDigest(text) || FileHelper.getUrlProtocol(text) ? spec : projectDir.resolve(text.replace('${projectDir}/', '')).toUriString()]
         }
     }
 

@@ -30,18 +30,21 @@ class Verifier {
     private final Session session
     private final ChecksumProcess process
     private final References references
+    private final boolean verifiesCached
     private final List<List<Reference>> batches = Collections.synchronizedList(new ArrayList<List<Reference>>())
     private final List<HeldTask> held = []
     private final List<List<Reference>> needed = []
     private final Deque<List<Reference>> nextJobs = new ArrayDeque<>()
     private final Set<TaskId> admitted = ConcurrentHashMap.newKeySet()
     private int running
+    private boolean closing
     private volatile boolean stopped
 
-    Verifier(Session session, ChecksumProcess process, References references) {
+    Verifier(Session session, ChecksumProcess process, References references, boolean verifiesCached = false) {
         this.session = session
         this.process = process
         this.references = references
+        this.verifiesCached = verifiesCached
     }
 
     /** Launch the task now if its references are verified, or else as soon as they are, unless a check has failed. */
@@ -82,9 +85,30 @@ class Verifier {
         }
     }
 
-    /** A cached task does not run again, so it neither waits for a check nor starts one. */
+    /** A cached task does not run again, so it never waits for a check, and only starts one when the config asks for that. */
     synchronized void cached(TaskRun task) {
-        references.usedBy(task.inputFiles).findAll { it.status == Status.NOT_USED }.each { it.status = Status.CACHED }
+        final used = references.usedBy(task.inputFiles)
+        used.each { it.reused = true }
+        final unchecked = used.findAll { it.unchecked }
+        if (verifiesCached && !stopped) {
+            check(unchecked)
+        }
+        else {
+            unchecked.each { it.status = Status.CACHED }
+        }
+    }
+
+    /** No task needs another check, so end the process once every job that waits for its turn is submitted. */
+    synchronized void close() {
+        closing = true
+        closeWhenSubmitted()
+    }
+
+    private void closeWhenSubmitted() {
+        if (closing && (stopped || !needed && !nextJobs)) {
+            closing = false
+            process.close()
+        }
     }
 
     void completed(TaskHandler handler) {
@@ -118,6 +142,7 @@ class Verifier {
         synchronized (this) {
             running--
             submitJobs()
+            closeWhenSubmitted()
         }
         release()
     }
@@ -201,12 +226,19 @@ class Verifier {
         }
     }
 
+    private static String consequence(List<Reference> failed, String them) {
+        if (!failed.any { it.reused }) {
+            return "so no task that needs ${them} was started"
+        }
+        "so no new task that needs ${them} was started, but cached tasks have used ${failed.size() == 1 ? 'it' : 'at least one of them'}"
+    }
+
     private static String unreadable(List<Reference> failed) {
         if (!failed) {
             return ''
         }
         final one = failed.size() == 1
-        "Could not read ${one ? 'this reference' : 'these references'}, so no task that needs ${one ? 'it' : 'them'} was started:\n  ${failed*.uri.join('\n  ')}\nThe reason is in ${failed.first().job.workDir.resolve('.command.err').toUriString()}"
+        "Could not read ${one ? 'this reference' : 'these references'}, ${consequence(failed, one ? 'it' : 'them')}:\n  ${failed*.uri.join('\n  ')}\nThe reason is in ${failed.first().job.workDir.resolve('.command.err').toUriString()}"
     }
 
     private String describe(List<Reference> mismatched) {
@@ -218,6 +250,6 @@ class Verifier {
         }
         final settings = mismatched.findResults { references.settingFor(it) }.unique()
         final hint = settings ? "\nTo use a different reference on purpose, change its checksum too: ${settings.join(', ')}" : ''
-        "Reference checksum mismatch, so no task that needs ${mismatched.size() == 1 ? 'this file' : 'these files'} was started:\n${details.join('\n')}${hint}"
+        "Reference checksum mismatch, ${consequence(mismatched, mismatched.size() == 1 ? 'this file' : 'these files')}:\n${details.join('\n')}${hint}"
     }
 }

@@ -251,17 +251,34 @@ class PipelineTest extends Specification {
             Files.exists(Path.of(report().first().work_dir, '.command.sh'))
     }
 
-    def 'a file that a checksum file lists but the directory lacks fails the run'() {
+    def 'a file that a checksum file lists but that cannot be read fails the run'() {
         given:
             write('refs/vep/b/info.txt', 'x')
-            final sums = write('SHA256SUMS', "${sha256('x')}  b/info.txt\n${sha256('y')}  b/missing.txt\n")
+            Files.setPosixFilePermissions(write('refs/vep/b/denied.txt', 'y'), [] as Set)
+            final sums = write('SHA256SUMS', "${sha256('x')}  b/info.txt\n${sha256('y')}  b/denied.txt\n")
         when:
             final result = run("checksum.params.annotations = '${sums}'", ['--genome', "${write('genome.fa', 'ACGT')}", '--annotations', "${dir}/refs/vep"])
         then:
             result.exit != 0
             result.count('ANNOTATE') == 0
-            result.output.contains("Could not read this reference, so no task that needs it was started:\n  ${dir}/refs/vep/b/missing.txt\n")
-            Path.of(result.output.find(/The reason is in (\S+)/) { it[1] }).text.contains("nf-checksum: could not compute the sha256sum of ${dir}/refs/vep/b/missing.txt")
+            result.output.contains("Could not read this reference, so no task that needs it was started:\n  ${dir}/refs/vep/b/denied.txt\n")
+            Path.of(result.output.find(/The reason is in (\S+)/) { it[1] }).text.contains("nf-checksum: could not compute the sha256sum of ${dir}/refs/vep/b/denied.txt")
+    }
+
+    def 'a checksum that does not fit its directory stops the run before any task'() {
+        given:
+            write('refs/vep/info.txt', 'x')
+            write('SHA256SUMS', "${sha256('x')}  info.txt\n${sha256('y')}  116/info.txt\n")
+        when:
+            final result = run("checksum.params.annotations = '${spec.replace('DIR', "${dir}")}'", ['--genome', "${write('genome.fa', 'ACGT')}", '--annotations', "${dir}/refs/vep"])
+        then:
+            result.exit != 0
+            result.tasks.empty
+            result.output.contains("ERROR ~ ${reason.replace('DIR', "${dir}")}\n")
+        where:
+            spec             || reason
+            'DIR/SHA256SUMS' || 'The checksum file DIR/SHA256SUMS lists DIR/refs/vep/116/info.txt, but there is no such file (params.annotations)'
+            '0' * 64         || 'One checksum cannot cover the directory DIR/refs/vep; give a checksum file that lists its files (params.annotations)'
     }
 
     def 'a resumed run with only cached tasks checks nothing'() {
@@ -278,6 +295,42 @@ class PipelineTest extends Specification {
             second.tasks.every { it[1] == 'CACHED' }
             second.output.contains('Reference checksums: 1 cached')
             report()*.status == ['cached']
+    }
+
+    def 'a resumed run checks what only cached tasks used when the config asks for it'() {
+        given:
+            final genome = write('genome.fa', 'ACGT')
+            final config = "checksum { params { genome = 'sha256:EXPECTED' }; checkCached = true; report = 'checksums.tsv' }"
+        when:
+            final first = run(config.replace('EXPECTED', digest(genome)), ['--genome', "${genome}"])
+            final second = run(config.replace('EXPECTED', expected ?: digest(genome)), ['--genome', "${genome}", '-resume'])
+        then:
+            first.exit == 0
+            (second.exit == 0) == (status == 'verified')
+            !second.hung
+            second.count('NF_CHECKSUM') == 1
+            second.tasks.findAll { !it.first().startsWith('NF_CHECKSUM') }.every { it[1] == 'CACHED' }
+            second.output.contains('so no new task that needs this file was started, but cached tasks have used it:') == (status == 'mismatched')
+            report()*.status == [status]
+            report()*.computed == [digest(genome)]
+        where:
+            expected || status
+            null     || 'verified'
+            '0' * 64 || 'mismatched'
+    }
+
+    def 'every check of a resumed run is done even when it has to wait for its turn'() {
+        given:
+            final genomes = (1..6).collect { write("refs/genome${it}.fa", "ACGT${it}") }
+            final script = write('many.nf', 'process USE {\n input: path genome\n script: "true"\n}\nworkflow { USE(channel.fromPath(params.genomes)) }\n')
+            final config = "checksum { files = [${genomes.collect { "'${it}': '${digest(it)}'" }.join(', ')}]; checkCached = true; report = 'checksums.tsv' }\nprocess { withName: 'NF_CHECKSUM' { maxForks = 1 } }"
+        when:
+            final results = [[], ['-resume']].collect { run(config, ['--genomes', "${dir}/refs/*.fa"] + it, [:], script) }
+        then:
+            results*.exit == [0, 0]
+            results*.hung == [false, false]
+            results.last().count('NF_CHECKSUM') > 1
+            report()*.status == ['verified'] * 6
     }
 
     def 'a repaired reference of the same size and time is never paired with results from the corrupt one'() {
@@ -429,6 +482,7 @@ class PipelineTest extends Specification {
             "params { genome = null }"                || "The checksum for the parameter 'genome' is not set"
             "enabled = 'maybe'"                       || 'The setting checksum.enabled must be true or false'
             "unlisted = 'maybe'"                      || "The setting checksum.unlisted must be 'warn', 'error' or false"
+            "checkCached = 'maybe'"                   || 'The setting checksum.checkCached must be true or false'
             "unlisted = 'error'"                      || 'The setting checksum.unlisted needs a parameter schema'
     }
 

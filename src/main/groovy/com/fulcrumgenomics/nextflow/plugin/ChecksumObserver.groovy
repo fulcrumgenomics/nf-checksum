@@ -84,7 +84,7 @@ class ChecksumObserver implements TraceObserverV2 {
             references.warnings.each { log.warn it }
             references.reportUnlisted(config, session.params.toPlainMap(), session.baseDir)
             if (!references.empty) {
-                verifier = new Verifier(session, process, references)
+                verifier = new Verifier(session, process, references, config.checkCached)
                 VERIFIERS.put(session, verifier)
             }
         }
@@ -93,13 +93,15 @@ class ChecksumObserver implements TraceObserverV2 {
     @Override
     void onProcessTerminate(TaskProcessor processor) {
         if (process != null && !ChecksumProcess.owns(processor) && openProcesses.decrementAndGet() == 0) {
-            process.close()
+            verifier == null ? process.close() : verifier.close()
         }
     }
 
     @Override
     void onTaskCached(TaskEvent event) {
-        verifier?.cached(event.handler.task)
+        if (verifier != null) {
+            orAbort { verifier.cached(event.handler.task) }
+        }
     }
 
     @Override

@@ -24,6 +24,20 @@ checksum.params.genome = 'sha256:88de5c0293a5ab14cb14befc750572ee773f21061e5a34d
 
 Now no task can take `params.genome` as a `path` input until the file is verified.
 
+<details>
+<summary>What is not checked</summary>
+
+1. A file without a checksum, such as an index beside a genome, or a file in a directory that its checksum file does not list. The setting `checksum.unlisted` only reports parameters with a path `format` in the schema. It leaves out `outdir`, and any parameter with a `schema` of its own, such as a sample sheet.
+2. A reference that a task takes as a string, or that a channel operator reads. Only `path` inputs are seen.
+3. A reference that changes after its check in the same run.
+4. A reference that only cached tasks used, unless `checksum.checkCached` is on. Even then, the check reads the file as it is now, not as it was when those tasks ran.
+5. A file that a pipeline falls back to when its parameter is not set. The summary lists the parameter as not set.
+6. A file that a directory only links to, unless it is listed by a path in that directory.
+7. The copy of a reference that an executor makes for each task. The check reads the reference itself.
+8. Anything in a stub run, in `nextflow inspect` or with `checksum.enabled = false`, where `checksum.unlisted` is off too.
+
+</details>
+
 ## A Real World Example
 
 Let's say you have the following Nextflow project:
@@ -171,6 +185,8 @@ params.vep = "${projectDir}/refs/vep"
 checksum.params.vep = "${projectDir}/assets/vep.SHA256SUMS"
 ```
 
+The run stops at once if the directory lacks a file from the list, even if no task needs it.
+
 #### References Without a Parameter
 
 Give the checksum by path:
@@ -269,14 +285,15 @@ This plugin supports the following Nextflow configuration:
 
 ```nextflow
 checksum {
-    enabled   = true                   // Set to false to skip every check
-    params    = [:]                    // Checksums by parameter name
-    files     = [:]                    // Checksums by path
-    manifests = []                     // Checksum files stored next to the files they list
-    schema    = 'nextflow_schema.json' // Parameter schema to read, or false for none
-    unlisted  = 'warn'                 // Or 'error' or false, for path parameters without a checksum
-    report    = null                   // Path of a TSV report with every full checksum
-    stream    = true                   // Stream files from S3 on AWS Batch, not via disk
+    enabled     = true                   // Set to false to skip every check
+    params      = [:]                    // Checksums by parameter name
+    files       = [:]                    // Checksums by path
+    manifests   = []                     // Checksum files stored next to the files they list
+    schema      = 'nextflow_schema.json' // Parameter schema to read, or false for none
+    unlisted    = 'warn'                 // Or 'error' or false, for path parameters without a checksum
+    checkCached = false                  // Set to true to also check what only cached tasks used
+    report      = null                   // Path of a TSV report with every full checksum
+    stream      = true                   // Stream files from S3 on AWS Batch, not via disk
 }
 ```
 
@@ -285,6 +302,10 @@ Write `checksum.params.genome = ...` in full, rather than inside `checksum { }`.
 There, Nextflow's older parser would set the pipeline's own `params.genome` and check nothing.
 
 Checksums can be `md5`, `sha1`, `sha224`, `sha256`, `sha384`, `sha512`, or `b2` (BLAKE2b).
+
+Give a BLAKE2b checksum file a name like `B2SUMS` or `genome.fa.b2`, or make it with `b2sum --tag`.
+
+Otherwise it is read as SHA-512, and a good file is reported as a mismatch.
 
 ## Development and Testing
 
