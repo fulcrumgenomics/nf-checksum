@@ -173,6 +173,8 @@ params.vep = "${projectDir}/refs/vep"
 checksum.params.vep = "${projectDir}/assets/vep.SHA256SUMS"
 ```
 
+The run stops at once if the directory lacks a file from the list, even if no task needs it.
+
 #### References Without a Parameter
 
 Give the checksum by path:
@@ -260,6 +262,10 @@ checksum.checkCached = true
 ```
 
 A mismatch then stops the run, even if every task is cached.
+
+New tasks only wait for the files that they need themselves, so some may finish before the run stops.
+
+Each resumed run reads these files again, so it takes longer.
 
 #### Containers and CPUs
 
