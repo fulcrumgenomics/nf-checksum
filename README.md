@@ -289,14 +289,19 @@ Tasks that wait for a check are submitted one by one, even if their process uses
 
 ## What Is Not Checked
 
-- A file without a checksum, such as an index beside a genome, or a file in a directory that its checksum file does not list. The setting `checksum.unlisted` only reports parameters with a path `format` in the schema. It leaves out `outdir`, and any parameter with a `schema` of its own, such as a sample sheet.
-- A reference that a task takes as a string, or that a channel operator reads. Only `path` inputs are seen.
-- A reference that changes after its check in the same run.
-- A reference that only cached tasks used, unless `checksum.checkCached` is on. Even then, the check reads the file as it is now, not as it was when those tasks ran.
-- A file that a pipeline falls back to when its parameter is not set. The summary lists the parameter as not set.
-- A file that a directory only links to, unless it is listed by a path in that directory.
-- The copy of a reference that an executor makes for each task. The check reads the reference itself.
-- Anything in a stub run, in `nextflow inspect` or with `checksum.enabled = false`, where `checksum.unlisted` is off too.
+<details>
+<summary>Show the limits of a check</summary>
+
+1. A file without a checksum, such as an index beside a genome, or a file in a directory that its checksum file does not list. The setting `checksum.unlisted` only reports parameters with a path `format` in the schema. It leaves out `outdir`, and any parameter with a `schema` of its own, such as a sample sheet.
+2. A reference that a task takes as a string, or that a channel operator reads. Only `path` inputs are seen.
+3. A reference that changes after its check in the same run.
+4. A reference that only cached tasks used, unless `checksum.checkCached` is on. Even then, the check reads the file as it is now, not as it was when those tasks ran.
+5. A file that a pipeline falls back to when its parameter is not set. The summary lists the parameter as not set.
+6. A file that a directory only links to, unless it is listed by a path in that directory.
+7. The copy of a reference that an executor makes for each task. The check reads the reference itself.
+8. Anything in a stub run, in `nextflow inspect` or with `checksum.enabled = false`, where `checksum.unlisted` is off too.
+
+</details>
 
 ## Configuration
 
