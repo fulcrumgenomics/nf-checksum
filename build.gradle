@@ -45,4 +45,5 @@ test {
     systemProperty 'checksum.version', version
     systemProperty 'checksum.testJava', testJava
     inputs.property 'nextflowVersion', System.getenv('NXF_VER') ?: ''
+    inputs.property 'nextflowOnPath', System.getenv('PATH').split(File.pathSeparator).any { new File(it, 'nextflow').canExecute() }
 }
